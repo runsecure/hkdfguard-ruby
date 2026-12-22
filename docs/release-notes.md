@@ -45,8 +45,6 @@ holds the DEK. Each key uses AES-256-GCM or ChaCha20-Poly1305.
 
 ### Known limitations
 
-- The Windows system calls (the native library loader's and `TrustedFile`'s) haven't yet run on
-  Windows; their decision logic is tested on every OS.
 - `CertificateOptionsLoader` doesn't read the Windows certificate store or the macOS keychain itself;
   pass a `store_reader`, or use a PKCS#12 file.
 - The real-store tests of the cloud caches haven't run against AWS, Azure or Google yet.

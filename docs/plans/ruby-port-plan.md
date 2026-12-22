@@ -224,8 +224,8 @@ store deferred — see §6).
 - **Windows: full parity in 1.0 (decided 2026-12-21).** The Windows loader (WinVerifyTrust chain
   inspection, pinned root, EKUs, PE and version checks, ACLs, `LoadLibraryExW` from System32) and
   Windows `TrustedFile` (`CreateFileW` share-mode open, final-path check, ACLs) are wired through
-  Fiddle, with their decision logic tested on every OS. The wiring needs a Windows machine (or CI
-  runner) to verify; adds roughly a week to Phases 2 and 3.
+  Fiddle, with their decision logic tested on every OS. The wiring was verified on Windows 11 x64
+  on 2026-12-22, against the installed native library with a TPM-backed service (see §7).
 - **In-process tampering.** Any Ruby code in the process can monkey-patch the loader; extensions
   load from gem directories before any check. The port reproduces every check about *which file*
   is loaded, not .NET's resistance to same-process tampering. Document an operational requirement:
@@ -257,7 +257,7 @@ How far each part is verified:
 | macOS loader | Unit tests, plus integration against the installed 0.9.4 library: signature, pinned team, revocation, version 0.9.4, capabilities 13. Wrapped round trips under both algorithms and every pinned error code. |
 | Linux loader | Unit tests, plus Docker (`ruby:3.4`, aarch64): the real system calls, a full load of a stub library, and refusals for an unsafe `LD_LIBRARY_PATH`, a relative `LD_PRELOAD`, a group-writable library and a library owned by another user. Not yet run against a real `libhkdfguard1` with a TPM. |
 | Windows loader policy | Unit tests against a fake system on every OS: location and ACL rules, signer identity, PE header, version, revocation and the loaded-module check. |
-| Windows system layer (`windows/system.rb`) | **Unverified.** It has never run on Windows. Only its struct layouts are checked, against the x64 SDK sizes. Needs a Windows machine or CI runner before 1.0. |
+| Windows system layer (`windows/system.rb`) | Integration on Windows 11 x64 (Ruby 3.4, 2026-12-22) against the installed library and a TPM-backed service: the full load (signature, ACLs, PE header, version, System32 imports), wrapped round trips, and `SessionMemory.reserve` raising the process's real working set. Struct layouts are also checked against the x64 SDK sizes on every OS. |
 | `NativeSecretSource` | Unit tests only; it needs Linux with the secrets capability. |
 
 Process hardening: plain `apply` passes on macOS. Strict `apply`
@@ -274,7 +274,7 @@ coverage, and RuboCop is clean. The meta-gem still requires only the core gems.
 |---|---|
 | `TrustedFile` on Unix | Unit tests with a fake file system, plus real files on macOS (including a refusal from a `chmod +a` ACL grant) and in Docker on Linux, both as root and as an ordinary user. Real files cover the shared lock and its conflict. |
 | `TrustedFile` on Windows: checks and wiring | Unit tests against a fake system on every OS: path form, final path, reparse points, owner and ACL rules, and the folder walk up to the root. |
-| `TrustedFile` on Windows: system layer (`secure_file/windows_system.rb`) | **Unverified**, like `windows/system.rb`. |
+| `TrustedFile` on Windows: system layer (`secure_file/windows_system.rb`) | Real files on Windows 11 x64 (2026-12-22): trusted and untrusted owners, an Everyone write grant, a missing file and a file locked by another handle. That run found and fixed two bugs: the `OpenFile` Fiddle type constants, and `INVALID_HANDLE_VALUE` coming back from Fiddle as -1. |
 | Caches and configuration | Unit tests. All 15 corpus values decrypt through `ProtectedConfiguration`, from a flat Hash, a nested document and YAML. The corpus names contain `:` and so can't be file names. The file caches show instead that a value moved under another name fails authentication. |
 | Options | Unit tests of every validation message, `from_h` with PascalCase and snake_case keys, and `apply_to` building a real `KeyRing`. |
 
@@ -414,8 +414,10 @@ consumer-only driver role. Ruby's driver would then be `consume --wrapper native
 
 Before 1.0:
 - The upstream harness change above, then a Ruby consumer driver in `hkdfguard-interop-tests`.
-- Push the branch and let CI run: the Windows runner is the first run of the Windows system layers
-  (`windows/system.rb`, `secure_file/windows_system.rb`), and the workflows' first run on GitHub.
+- Push the branch and let CI run: the workflows' first run on GitHub. The Windows system layers have
+  run on a Windows machine, not yet on the CI runner.
+- Decide how `hkdfguard-securefile` meets 100% coverage on Windows, where `UnixSystem` can't run
+  (92% lines there today).
 - The one-time release setup in the README (environments, trusted publishers, tag ruleset), then a
   0.9.4 pre-release to try the release workflow end to end.
 - Run the real-store tests once against each cloud.

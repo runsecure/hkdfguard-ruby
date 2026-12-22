@@ -102,9 +102,9 @@ opened only by its absolute path, and only after `hkdfguard-native-interop` has 
   every object the dynamic linker would load (asked in list mode, which runs none of them), and after
   loading, every object it did load.
 - **Windows**: `%ProgramFiles%\HkdfGuard\v1\HkdfGuard.dll`, its ACLs, publisher signature, PE header
-  and version, with imports from System32 only. The decision logic is tested on every OS, but the
-  Windows system calls themselves (here and in `TrustedFile`) haven't yet run on Windows: CI's Windows
-  runner is their first test.
+  and version, with imports from System32 only. The decision logic is tested on every OS, and the
+  Windows system calls themselves (here, in `TrustedFile` and in `SessionMemory`) are tested on
+  Windows, against an installed native library.
 
 Any failed check raises; there is no fallback and no override. Calls that need a KEK work only for a
 service provisioned beforehand. `HkdfGuard::Native::Interop::ProcessHardening.apply` opts the whole
