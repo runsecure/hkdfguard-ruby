@@ -1,12 +1,4 @@
 PATH
-  remote: gems/hkdfguard-options-certificate
-  specs:
-    hkdfguard-options-certificate (0.9.4)
-      hkdfguard-abstractions (= 0.9.4)
-      hkdfguard-options (= 0.9.4)
-      hkdfguard-securefile (= 0.9.4)
-
-PATH
   remote: gems/hkdfguard-abstractions
   specs:
     hkdfguard-abstractions (0.9.4)
@@ -121,6 +113,14 @@ PATH
       hkdfguard-cryptoprovider-managed (= 0.9.4)
       hkdfguard-diagnostics (= 0.9.4)
       hkdfguard-native-interop (= 0.9.4)
+
+PATH
+  remote: gems/hkdfguard-options-certificate
+  specs:
+    hkdfguard-options-certificate (0.9.4)
+      hkdfguard-abstractions (= 0.9.4)
+      hkdfguard-options (= 0.9.4)
+      hkdfguard-securefile (= 0.9.4)
 
 PATH
   remote: gems/hkdfguard-options
