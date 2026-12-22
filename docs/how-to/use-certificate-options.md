@@ -134,7 +134,10 @@ certificate = loader.load(options)
 value, the other caches, and what can go wrong.
 
 `File.AllowUnprotectedPrivateKey` (`allow_unprotected_private_key: true`) accepts a key file without
-a password. It is for development only.
+a password. It is for development only. Without it, a PKCS#12 file holding a private key is refused
+unless it has a MAC and its key is encrypted - OpenSSL would otherwise open a file whose key sits in
+the clear with any password - and a PEM key file is refused unless every key in it is an
+`ENCRYPTED PRIVATE KEY` block. Either way, the key must be the certificate's.
 
 The loader reads the certificate and key files through `HkdfGuard::SecureFile::TrustedFile`: each is
 refused with `HkdfGuard::UnauthorizedAccessError` unless only the operating system's administrators
@@ -254,9 +257,12 @@ loader = Cert::CertificateOptionsLoader.new(store_reader: store_reader)
 certificate = loader.load(Cert::CertificateOptions.from_h("MacOS" => { "Subject" => "CN=api.example.com, O=Example" }))
 ```
 
-The loader keeps the certificates whose subject matches the whole `Subject`, ignoring case (and the
-thumbprint, when pinned), and picks the one valid now - with its private key, when one is required -
-that expires last. A store reader is yours to secure: the loader trusts what it returns.
+The loader keeps the certificates whose subject matches the whole `Subject`, ignoring the case of
+ASCII letters only (and the thumbprint, when pinned), and picks the one valid now - with its private
+key, when one is required - that expires last. Other letters must match exactly, so a subject that
+only looks like yours (`apı` with a dotless ı for `api`) doesn't match; .NET folds those letters too.
+Pin a thumbprint when a store may hold certificates you didn't issue. A store reader is yours to
+secure: the loader trusts what it returns.
 
 ## Pin a thumbprint
 

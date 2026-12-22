@@ -13,7 +13,7 @@ module HkdfGuard
         # Far more than any certificate chain or key file holds; a wrong path can't make a read run on.
         MAX_FILE_BYTES = 1024 * 1024
         CERTIFICATE_PEM = /-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----/m
-        ENCRYPTED_KEY_PEM = "-----BEGIN ENCRYPTED PRIVATE KEY-----"
+        PRIVATE_KEY_LABEL = /^-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----\r?$/
         STORES = { windows: "Windows certificate store", macos: "macOS keychain" }.freeze
 
         # passwords: a protected cache (an Abstractions::ProtectedReadOnlyCache) holding the secret
@@ -100,7 +100,7 @@ module HkdfGuard
         end
 
         def from_file(file, require_private_key, password)
-          return from_pkcs12(file.path, password) if file.format == "Pkcs12"
+          return from_pkcs12(file, password) if file.format == "Pkcs12"
 
           # The certificate holds nothing secret.
           certificate, chain = certificates(read(file.path), file.path)
@@ -112,17 +112,45 @@ module HkdfGuard
           with_key(certificate, key, chain, "in '#{file.key_path}'")
         end
 
-        def from_pkcs12(path, password)
+        def from_pkcs12(file, password)
+          path = file.path
           read(path) do |contents|
-            store = contents.with_bytes { |der| OpenSSL::PKCS12.new(der, password || "") }
-            others = store.ca_certs || []
-            certificate = store.certificate || others.first
-            raise CryptographicError, "The PKCS#12 file '#{path}' holds no certificate." if certificate.nil?
-
-            LoadedCertificate.new(certificate, store.key, others.reject { |other| other.equal?(certificate) })
+            contents.with_bytes do |der|
+              store = OpenSSL::PKCS12.new(der, password || "")
+              check_protected(der, path) if store.key && !file.allow_unprotected_private_key
+              loaded_pkcs12(store, path)
+            end
           end
         rescue OpenSSL::PKCS12::PKCS12Error => e
           raise CryptographicError, pkcs12_problem(path, e.message)
+        end
+
+        # A key store's key must have a MAC over it and be encrypted, as configuration naming a password
+        # for it says it is; only File.AllowUnprotectedPrivateKey accepts one that isn't.
+        def check_protected(der, path)
+          problem = Pkcs12Protection.problem(der)
+          return if problem.nil?
+
+          raise CryptographicError, "The PKCS#12 file '#{path}' #{problem}. Export it again with a password, or set " \
+                                    "File.AllowUnprotectedPrivateKey to accept it, for development only."
+        end
+
+        # The store's certificate with its key: OpenSSL names as the certificate the one matching the
+        # key, and gives none when no certificate does. Without a key, its certificate or the first other.
+        def loaded_pkcs12(store, path)
+          others = store.ca_certs || []
+          if store.key
+            if store.certificate.nil?
+              raise CryptographicError, "The PKCS#12 file '#{path}' holds a private key that is none of its " \
+                                        "certificates' key."
+            end
+
+            return with_key(store.certificate, store.key, others, "in '#{path}'")
+          end
+          certificate = store.certificate || others.first
+          raise CryptographicError, "The PKCS#12 file '#{path}' holds no certificate." if certificate.nil?
+
+          LoadedCertificate.new(certificate, nil, others.reject { |other| other.equal?(certificate) })
         end
 
         def pkcs12_problem(path, message)
@@ -138,7 +166,7 @@ module HkdfGuard
         # The key a PEM key file holds: encrypted when there is a password to open it with, as .NET's
         # CreateFromEncryptedPem insists, and never prompted for.
         def pem_key(pem, path, password)
-          if password && !pem.include?(ENCRYPTED_KEY_PEM)
+          if password && !encrypted_pem?(pem)
             raise CryptographicError, "The key file '#{path}' holds no ENCRYPTED PRIVATE KEY, but " \
                                       "File.PasswordSecretName names a password for one."
           end
@@ -147,6 +175,13 @@ module HkdfGuard
         rescue OpenSSL::PKey::PKeyError => e
           reason = password ? "its password is wrong, or it holds no private key" : "it holds no private key"
           raise CryptographicError, "The key file '#{path}' can't be read: #{reason} (#{e.message})."
+        end
+
+        # Whether every private key pem holds is in an ENCRYPTED PRIVATE KEY block, judged by the blocks'
+        # labels, not by the text appearing anywhere (in a header or another block's comment).
+        def encrypted_pem?(pem)
+          labels = pem.scan(PRIVATE_KEY_LABEL).flatten
+          !labels.empty? && labels.all?("ENCRYPTED PRIVATE KEY")
         end
 
         def from_provider(linux, require_private_key)

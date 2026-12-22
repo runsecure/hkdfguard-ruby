@@ -92,9 +92,15 @@ class DistinguishedNameTest < Minitest::Test
     refute DN.parse("O=a + O=a").matches?(DN.parse("O=a + OU=a"))
   end
 
-  def test_case_is_folded_one_character_for_one
-    assert DN.parse("CN=straße").matches?(DN.parse("CN=STRAßE"))
+  def test_only_ascii_letters_are_folded
+    assert DN.parse("CN=Straße").matches?(DN.parse("CN=sTRAßE"))
     refute DN.parse("CN=strasse").matches?(DN.parse("CN=straße"))
+    refute DN.parse("CN=café").matches?(DN.parse("CN=CAFÉ"))
+  end
+
+  def test_a_lookalike_letter_doesnt_fold_into_an_ascii_one
+    refute DN.parse("CN=apı.example.com").matches?(DN.parse("CN=api.example.com"))
+    refute DN.parse("CN=apı.example.com").matches?(DN.parse("CN=API.EXAMPLE.COM"))
   end
 
   def test_every_string_type_is_decoded

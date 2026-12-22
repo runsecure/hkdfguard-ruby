@@ -48,7 +48,7 @@ other operating systems).
 
 | ID | Severity | Area | Summary | Done |
 |---|---|---|---|---|
-| M1 | Medium | Certificates | PKCS#12 loading doesn't match key to certificate or require protection | ☐ |
+| M1 | Medium | Certificates | PKCS#12 loading doesn't match key to certificate or require protection | ☑ |
 | M2 | Medium | Azure cache | Tokens and `ENV` exposed through `inspect` | ☐ |
 | M3 | Medium | Release | `push_gems.rb` accepts "already pushed" without comparing content | ☐ |
 | M4 | Medium | Vault client | Followed redirect sends the token to any HTTPS host | ☐ |
@@ -70,8 +70,8 @@ other operating systems).
 | L15 | Low | Vault client | `request_timeout` not enforced on response headers | ☐ |
 | L16 | Low | Vault client | Empty path parameter accepted | ☐ |
 | L17 | Low | Vault client | Duplicate `auth` member raises `NoMethodError` on json < 3 | ☐ |
-| L18 | Low | Certificates | PKCS#11 `pin-value` guard only checks the query part | ☐ |
-| L19 | Low | Certificates | DN case folding maps non-ASCII letters to ASCII | ☐ |
+| L18 | Low | Certificates | PKCS#11 `pin-value` guard only checks the query part | ☑ |
+| L19 | Low | Certificates | DN case folding maps non-ASCII letters to ASCII | ☑ |
 | L20 | Low | Release | `check_gems.rb` misses extensions, executables, dependencies | ☐ |
 | L21 | Low | Build | `Rakefile` shell-quotes a path with `String#dump` | ☐ |
 | L22 | Low | Build | Lockfile and gemspec hardening gaps | ☐ |
@@ -473,7 +473,8 @@ Both in `gems/hkdfguard-options-certificate/lib/hkdfguard/options/certificate/`.
 - **Azure bearer tokens** are plain Strings for their lifetime, unlike the Vault token (see M2).
 - **`GoogleSecretManagerSecretCache::PROJECT`** accepts `..` as a project ID. Configuration only.
 - **A PEM key file** holding a plaintext key plus the literal text `-----BEGIN ENCRYPTED PRIVATE KEY-----`
-  passes the encrypted-key check in `pem_key`. Needs deliberate crafting.
+  passes the encrypted-key check in `pem_key`. Needs deliberate crafting. *Fixed with M1 (remediation
+  group 1): the check now reads the blocks' labels.*
 - **`FlatConfiguration#fold`** uses full-Unicode `upcase` while the AAD folds ASCII only. Fails closed.
 - **Revocation** is soft-fail on macOS and Windows: only a definite revocation refuses. Documented.
 

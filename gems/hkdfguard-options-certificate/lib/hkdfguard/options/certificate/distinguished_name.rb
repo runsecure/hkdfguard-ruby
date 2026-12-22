@@ -89,9 +89,10 @@ module HkdfGuard
         end
         private_class_method :attribute
 
-        # text, ignoring case as .NET's OrdinalIgnoreCase does: character by character, one for one,
-        # so "ß" doesn't become "SS".
-        def self.fold(text) = text.each_char.map { |c| (upper = c.upcase).length == 1 ? upper : c }.join
+        # text, ignoring the case of ASCII letters only. .NET's OrdinalIgnoreCase folds other letters too,
+        # but then "CN=apı.example.com" (a dotless ı) matches "CN=API.EXAMPLE.COM"; folding ASCII alone
+        # keeps a subject that only looks like the configured one from matching it.
+        def self.fold(text) = text.upcase(:ascii)
 
         # attribute's value as .NET and Windows write it: quoted when it holds a separator, a quote or
         # surrounding space; a value that isn't a string as "#" and its DER in hex.

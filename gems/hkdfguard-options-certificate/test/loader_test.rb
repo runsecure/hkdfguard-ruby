@@ -195,6 +195,40 @@ class CertificateOptionsLoaderTest < Minitest::Test
     assert_predicate loaded, :private_key?
   end
 
+  def test_a_pfx_whose_key_is_none_of_its_certificates_is_refused
+    pfx = HandBuiltPfx
+    path = write("mixed.p12", pfx.der([pfx.key_bag(Certificates.client.key), pfx.certificate_bag(server.certificate)]))
+    options = pfx_options(path, password_secret_name: nil, allow_unprotected_private_key: true)
+
+    error = assert_raises(HkdfGuard::CryptographicError) { loader.load(options) }
+    assert_equal "The PKCS#12 file '#{path}' holds a private key that is none of its certificates' key.", error.message
+  end
+
+  def test_a_pfx_without_a_mac_is_refused_whatever_password_is_named
+    pfx = HandBuiltPfx
+    path = write("plain.p12", pfx.der([pfx.key_bag(server.key), pfx.certificate_bag(server.certificate)]))
+
+    error = assert_raises(HkdfGuard::CryptographicError) do
+      loader(passwords: Passwords.new("pfx" => "anything")).load(pfx_options(path))
+    end
+    assert_equal "The PKCS#12 file '#{path}' has no MAC, so its password protects nothing. Export it again with a " \
+                 "password, or set File.AllowUnprotectedPrivateKey to accept it, for development only.", error.message
+    loaded = loader.load(pfx_options(path, password_secret_name: nil, allow_unprotected_private_key: true))
+
+    assert loaded.certificate.check_private_key(loaded.private_key)
+  end
+
+  def test_a_pfx_with_its_key_in_the_clear_is_refused_even_with_a_mac
+    pfx = HandBuiltPfx
+    path = write("clear.p12", pfx.der([pfx.key_bag(server.key), pfx.certificate_bag(server.certificate)], mac: true))
+    store = Struct.new(:certificate, :key, :ca_certs).new(server.certificate, server.key, nil)
+
+    error = assert_raises(HkdfGuard::CryptographicError) do
+      OpenSSL::PKCS12.stub(:new, store) { loader(passwords: Passwords.new("pfx" => "pw")).load(pfx_options(path)) }
+    end
+    assert_match(/\AThe PKCS#12 file '.*clear.p12' holds its private key unencrypted\. Export it again/, error.message)
+  end
+
   def test_a_pfx_needs_its_password_even_for_the_certificate_alone
     options = pfx_options(pfx)
     options.require_private_key = false
@@ -274,6 +308,17 @@ class CertificateOptionsLoaderTest < Minitest::Test
       loader(passwords: Passwords.new("pem" => "pem-pass")).load(pem_options(server.key_pem))
     end
     assert_match(/holds no ENCRYPTED PRIVATE KEY, but File.PasswordSecretName names a password for one/, error.message)
+  end
+
+  def test_a_plain_key_beside_the_encrypted_label_in_text_is_refused
+    encrypted = server.key.private_to_pem("aes-256-cbc", "pem-pass")
+    ["Comment: -----BEGIN ENCRYPTED PRIVATE KEY-----\n#{server.key_pem}", "#{encrypted}#{server.key_pem}",
+     "#{server.key.private_to_pem}#{encrypted}"].each do |key|
+      error = assert_raises(HkdfGuard::CryptographicError) do
+        loader(passwords: Passwords.new("pem" => "pem-pass")).load(pem_options(key))
+      end
+      assert_match(/holds no ENCRYPTED PRIVATE KEY/, error.message)
+    end
   end
 
   def test_a_pem_certificate_with_a_plain_key_is_opened_when_allowed

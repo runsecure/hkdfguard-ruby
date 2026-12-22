@@ -62,10 +62,12 @@ module HkdfGuard
             "PRIVATE KEY PEM, for tpm2), not '#{key_uri}'."
         end
 
+        # RFC 7512 puts pin-value in the query, but a PIN in any attribute, path or query, under any
+        # percent-encoding of its name, is still in configuration.
         def self.pkcs11_problem(key_uri)
-          query = key_uri.partition("?").last
-          return nil unless query.split("&").any? do |attribute|
-            attribute.partition("=").first.strip.casecmp?("pin-value")
+          return nil unless key_uri.delete_prefix("pkcs11:").split(/[;?&]/).any? do |attribute|
+            name = attribute.partition("=").first.gsub(/%\h\h/) { |escape| escape[1..].hex.chr }
+            name.strip.casecmp?("pin-value")
           end
 
           # The message leaves the URI out: it holds the PIN.

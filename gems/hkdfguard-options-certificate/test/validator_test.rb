@@ -117,6 +117,14 @@ class CertificateOptionsValidatorTest < Minitest::Test
     refute_includes pin.first, "1234"
   end
 
+  def test_a_pin_anywhere_in_a_pkcs11_uri_is_refused
+    ["pkcs11:object=k;pin-value=1234", "pkcs11:object=k?pin-source=x?pin-value=1234",
+     "pkcs11:object=k?%70in-value=1234", "pkcs11:object=k;PIN%2DVALUE=1234", "pkcs11:pin-value=1234"].each do |uri|
+      assert_match(/holds the token's PIN/, problems(linux: linux(key_uri: uri)).first, uri)
+    end
+    assert_empty problems(linux: linux(key_uri: "pkcs11:object=pin-value?pin-source=file:/etc/pin-value"))
+  end
+
   def test_a_file_path_must_be_absolute
     { nil => "is required.", " " => "is required.", "c.p12" => "must be an absolute path, not 'c.p12'.",
       "./c.p12" => "must be an absolute path, not './c.p12'." }.each do |path, reason|

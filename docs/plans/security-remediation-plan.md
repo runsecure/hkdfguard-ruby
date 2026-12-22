@@ -1,0 +1,273 @@
+# Security findings: remediation plan
+
+This plan groups the 30 findings in [security-findings.md](../security-findings.md) (5 medium, 25 low)
+into six pieces of work. Each group touches one area of the code, so it can be one pull request with one
+reviewer who knows that area. Groups are ordered by their most severe finding and by whether it applies
+in a default configuration.
+
+## How every group is worked
+
+- **Test first.** Each finding has a "Test" line, or a fix that implies one. Write that test, see it fail
+  on the current code, then fix. The PoC scripts weren't kept, so the failing test is the reproduction.
+- **Confirm before fixing** the findings marked *not re-checked*: L17, L22 (after its first two items),
+  L23, L24 and L25. If one doesn't reproduce, record that in the findings document instead of changing
+  code.
+- **Keep the bar.** Each gem stays at 100% line and branch coverage, and RuboCop stays clean. Run the
+  Linux Docker job for groups 2, 4 and 5.
+- **Parity.** The port matches .NET's behaviour and messages. Where a fix changes behaviour .NET shares
+  (M4, L5, L19), Ruby goes first and an issue is filed against hkdfguard-dotnet (and the Python port), so
+  the ports converge on the fixed behaviour rather than drifting apart.
+- **Tracking.** Tick the finding in the tracking table in the same pull request that fixes it, and add the
+  fix's commit to the finding.
+
+## The groups
+
+| # | Group | Findings | Gems or files | Size | Blocks |
+|---|---|---|---|---|---|
+| 1 | Certificate loading | M1, L18, L19, PEM-marker observation | `hkdfguard-options-certificate` | S | — |
+| 2 | Secrets leaking from caches and credentials | M2, L11, L12, L13 | `hkdfguard-cache`, `-cache-azurekeyvault`, `-cache-hashicorpvault`, `-diagnostics` | M | — |
+| 3 | Release and supply chain | M3, L20, L21, L22, L23, L25 | `scripts/`, `Rakefile`, `gemspec_helper.rb`, `.github/`, `Gemfile.lock` | M | the first release |
+| 4 | Vault client | M4, L14, L15, L16, L17, L24, error-message observation | `hkdfguard-integration-hashicorpvault` (and its generator) | M–L | — |
+| 5 | Native loader and trusted files | M5, L7, L8, L9, L10 | `hkdfguard-native-interop`, `hkdfguard-securefile` | L | — |
+| 6 | Crypto core and options | L1, L2, L3, L4, L5, L6 | `hkdfguard-abstractions`, `-cryptoprovider-managed`, `-dataencryptionkey`, `-native`, `-options` | M | — |
+
+S: about a day. M: two to three days. L: most of a week, with Linux and Windows testing.
+
+Suggested order: 1 and 2 first (M1 and M2 apply by default), with 3 alongside them, since it touches no
+library code and must be done before the first tag is pushed. Then 4, 5 and 6. Group 5's Windows item
+(L10) waits for the CI Windows runner, which is also the first run of that code at all.
+
+---
+
+## Group 1 — Certificate loading
+
+**Findings:** M1 (PKCS#12 key not matched to its certificate, protection not checked), L18 (`pin-value`
+outside the query), L19 (DN case folding maps `ı` and `ſ` to ASCII), and the observation that a plaintext
+PEM key containing the literal `ENCRYPTED PRIVATE KEY` header passes `pem_key`.
+
+**Approach:**
+- `from_pkcs12`: when the store has a key, require `store.certificate` and go through `with_key`, as the
+  PEM path does. Keep the certificate-only path (no key, `require_private_key: false`) as it is.
+- Protection: unless `allow_unprotected_private_key` is set, walk the PKCS#12 with `OpenSSL::ASN1` and
+  require `macData` and a `pkcs8ShroudedKeyBag`. This needs fixtures made with
+  `openssl pkcs12 -export -nomac -keypbe NONE -certpbe NONE`, built in the test from Ruby's OpenSSL if the
+  command line is LibreSSL.
+- `pkcs11_problem`: split everything after `pkcs11:` on `[;?&]`, percent-decode each attribute name, and
+  refuse `pin-value`.
+- `pem_key`: decide encrypted versus plaintext from the PEM block OpenSSL actually reads, not from a
+  substring. For example, scan for the first `-----BEGIN ... KEY-----` line and require it to be the
+  encrypted form.
+- `DistinguishedName.fold`: fold ASCII letters only. Then non-ASCII letters must match exactly, which is
+  stricter than .NET.
+
+**Decided:** L19 changes matching that .NET also does (`OrdinalIgnoreCase` maps `ı` to `I`).
+The recommendation is to fold ASCII only, document that a store source should pin a thumbprint, and file
+the same issue upstream. The store source is only reachable through a caller's `store_reader` today, so
+the risk is low either way.
+
+**Done when:** the M1 and L18 tests from the findings pass, a crafted-header PEM is refused, and
+`CN=apı.example.com` no longer matches `CN=api.example.com`.
+
+**Status (2026-12-22): done, not yet committed.** As built:
+- `Loader#from_pkcs12` takes the file options. A store with a key must name a certificate (OpenSSL
+  names the one matching the key, or none), and goes through `with_key`.
+- New `Pkcs12Protection` reads the file's ASN.1 and refuses a file without `macData`, or with a
+  `keyBag` in the clear (also inside a nested `safeContentsBag`). This is slightly broader than "require
+  a `pkcs8ShroudedKeyBag`": a key inside `encryptedData` is accepted too. Structures it can't walk are
+  refused. Fixtures are hand-built with `OpenSSL::ASN1` (`CertificateTest::HandBuiltPfx`), not the
+  `openssl` command line.
+- `pem_key` requires every `-----BEGIN ...PRIVATE KEY-----` label to be `ENCRYPTED PRIVATE KEY`, and at
+  least one.
+- `pkcs11_problem` and `DistinguishedName.fold` as planned. Subject matching is documented in the README
+  and the certificate how-to.
+
+---
+
+## Group 2 — Secrets leaking from caches and credentials
+
+**Findings:** M2 (Azure token, identity header and `ENV` in `inspect`), L11 (oversized Vault body not
+wiped), L12 (secret names in logged error messages), L13 (`TypeError` from a non-object token response).
+
+**Approach:**
+- **Audit, then fix.** M2 is one instance of a pattern: any object holding a secret must override
+  `inspect` and `to_s`. Before fixing, grep every gem for classes holding a token, password, key or
+  environment, and list those without `inspect`. The findings named four (`AzureTokenCache`,
+  `ManagedIdentityCredential`, `AzureCliCredential`, `RemoteSecretCache`); the Google cache's credential
+  holder and `HttpsReader` are worth checking too. Add one shared test helper,
+  `assert_inspect_hides(object, *secrets)`, and use it for every class found.
+- `ManagedIdentityCredential`: read `IDENTITY_ENDPOINT` and `IDENTITY_HEADER` once and keep only those.
+- L11: wipe `body` in `SecretJsonBody.read`'s `ensure` whatever failed, and wipe `response.body` in
+  `HashiCorpVaultSecretCache#read`.
+- L12: move secret names out of exception messages and into an attribute that
+  `Diagnostics::Log.operation_failed` records only with sensitive logging on. This touches messages in
+  four caches and `https_reader.rb`, so update their pinned-message tests together. Cap or drop the 512
+  bytes of identity-endpoint error body in `credentials.rb`.
+- L13: add `TypeError` to the rescue in the managed identity parser.
+
+**Watch for:** L12 changes messages that .NET's tests pin word for word. Check whether .NET puts the name
+in the message. If it does, file it upstream as well, and keep Ruby's wording otherwise the same.
+
+**Done when:** the M2 and L11 tests from the findings pass, the inspect audit's list is in the pull
+request with a test per class, and a failed fetch logged with sensitive logging off contains no secret
+name.
+
+---
+
+## Group 3 — Release and supply chain
+
+**Findings:** M3 (`push_gems.rb` treats "already pushed" as success without comparing content), L20
+(`check_gems.rb` gaps), L21 (`Rakefile` quoting), L22 (lockfile checksums, `allowed_push_host`, open
+dependency ranges, `spec.files` from the working tree, Dependabot), L23 (the release runs the tagged
+commit's own workflow), L25 (reproducibility shown in one environment).
+
+**Approach:**
+- M3: on `:already`, fetch `https://rubygems.org/api/v1/versions/<name>.json`, find the version's `sha`,
+  and compare it with the local file's SHA-256. A mismatch is `:failed`. Inject the HTTP fetch so it's
+  tested offline. Also refuse a tag, in the `version` job, whose version already exists on RubyGems with
+  different digests.
+- L20: in `check_gems.rb`, assert no `extensions` or `executables`, `require_paths == ["lib"]`, the
+  `data.tar.gz` entries equal to `spec.files`, and third-party runtime dependencies against an allow-list
+  kept in the script.
+- L21: `IO.popen(["git", "-C", __dir__, ...])`.
+- L22:
+  - Run `bundle lock --add-checksums`.
+  - Set `allowed_push_host` to `https://rubygems.org` in `gemspec_helper.rb`, and have `check_gems.rb`
+    assert it.
+  - Build `spec.files` from `git ls-files` (failing outside a checkout) rather than `Dir[...]`.
+  - Add `.github/dependabot.yml` for `github-actions` and `bundler`.
+  - Bound the open dependency ranges with a major-version upper limit (`< 4` and so on).
+- L25: pin `ruby-version` to `.ruby-version` (3.4.13) in the `gems` and `build` jobs, and build the second
+  copy in a fresh checkout on another runner, comparing the two uploads.
+- L23 is settings rather than code. Confirm the `v*` tag ruleset and required reviewers on both
+  environments exist, and add a `main` ruleset requiring review for `.github/**`. In the release section
+  of the README, add a step for approvers: compare the run's `release.yml` with `main`'s before approving.
+
+**Done when:** `push` returns `:failed` on a digest mismatch (stubbed), `check_gems.rb` rejects a gem with
+an extension, executable or unlisted dependency, two independent builds match, and the settings in L23
+are confirmed. Do this group before pushing the first `v*` tag.
+
+---
+
+## Group 4 — Vault client
+
+**Findings:** M4 (a followed redirect sends the token to any HTTPS host), L14 (security switches read by
+truthiness), L15 (`request_timeout` not enforced while reading headers), L16 (empty path parameters), L17
+(duplicate `auth` member on json < 3), L24 (generator writes spec strings raw into comments), and the
+observation that `VaultResponseError.create` doesn't cap the server's error text.
+
+**Approach:**
+- M4: add `redirect_hosts`, defaulting to the configured scheme, host and port. Refuse anything else with
+  `VaultRedirectError` before sending. Update `vault_client_redirect_test.rb`, whose cross-host case is
+  currently a deliberate pass.
+- L14: accept only `true`, `false` or `nil` for `insecure_skip_verify`, `allow_unencrypted_http` and
+  `follow_redirects`, in `VaultTlsOptions#settings` and `VaultClient.check`.
+- L15: an absolute deadline from request start to the first body byte (a watchdog thread that closes the
+  socket is safer than `Timeout.timeout` around Net::HTTP), and a cap on total header bytes.
+- L16: refuse `""` in `escape_path_segment` and `escape_name_segment`.
+- L17: guard `value[member].is_a?(Hash)` and raise the gemspec to `json >= 3` (pairs with L22's ranges).
+- L24: route `info.version`, `operation.path` and schema names through `RubyNames.comment`, validate the
+  version, regenerate, and confirm the generated diff is empty.
+- Cap the joined `errors` text at `VaultHttp.read_errors`'s 64 KiB.
+
+**Decision needed:** M4 changes behaviour .NET shares (its `VaultClient.Requests.cs` makes the same
+checks and no host check). The recommendation is the allow-list, default on, matching the findings' fix,
+and an upstream issue. The less strict alternative is to keep following cross-host redirects but strip
+the token, custom headers, `X-Vault-MFA` and the body.
+
+**Done when:** the M4 test from the findings passes, `"false"` raises for each switch, the header-trickle
+test finishes within the timeout plus a margin, and the generator's regeneration test passes.
+
+---
+
+## Group 5 — Native loader and trusted files
+
+**Findings:** M5 (the executable's `DT_RPATH` not checked), L7 (startup-environment check falls back to
+`ENV`), L8 (Linux POSIX ACLs not read), L9 (a reader's exclusive lock blocks `TrustedFile`), L10
+(Windows reader leaves unwiped copies).
+
+**Approach:**
+- M5: read `DT_RPATH` and `DT_RUNPATH` of `/proc/self/exe` with the existing `linux/elf.rb`. With
+  `DT_RPATH` and no `DT_RUNPATH`, check each directory with `resolve_trusted(dir, :directory,
+  allow_missing: true)`, and refuse `$ORIGIN` unless it expands to the verified executable directory. Test
+  with a stubbed system first, then in Docker with a Ruby built with an RPATH, to confirm against real
+  glibc.
+- L7: capture the startup environment when the gem is required. Treat an unreadable or unparseable
+  `/proc/self/environ` as a failed check, not a fallback. Correct the README's claim if any path still
+  falls back.
+- L8: on Linux, when group write is accepted only because the group is trusted, read
+  `system.posix_acl_access` (and `_default` for directories) and refuse named entries outside the trust.
+  Reading the xattr needs a Fiddle call to `getxattr`, so it goes in `unix_system.rb` behind the existing
+  system seam.
+- L9: a bounded retry (for example 10 × 50 ms), then a clear `IOError`. Keep the shared lock, since it
+  guards against a writer that does take the lock.
+- L10: copy from the `chunk` pointer without an intermediate String, keep the caller's capacity, and
+  wipe in `ensure`. This can't be verified until the Windows CI runner runs, so do it in the same pull
+  request that fixes whatever that first Windows run turns up.
+
+**Done when:** the M5 stub test passes and the Docker RPATH case is refused; the L8 `setfacl` case is
+refused in Docker; Windows CI is green with the L10 change.
+
+---
+
+## Group 6 — Crypto core and options
+
+**Findings:** L1 (`SecretBuffer#dup` shares freed memory), L2 (`PipelineDataProtector#encrypt` doesn't
+wipe on early failure), L3 (`Plaintext.bytesize` makes an unwiped UTF-8 copy), L4
+(`InMemoryCryptoProvider.from_dek` is public), L5 (`from_h` ignores unknown keys), L6 (no fork detection).
+
+**Approach:**
+- L1: `initialize_copy` raises (a SecretBuffer has one owner), and a per-buffer Mutex around `close`,
+  `read`, `write` and `wipe`. Measure the encrypt path before and after: these sit on every call.
+- L2 and L3 together: compute the length inside `Plaintext.consume` from the copy it already wipes, and
+  only when sensitive logging is on. Add the `rescue ... wipe ... raise` to `PipelineDataProtector#encrypt`.
+- L4: `private_class_method :from_dek`; make `session` and `AeadSession#key` private, and update the tests
+  that use them to go through `send`.
+- L5: `from_h(hash, strict: false)`; strict raises `ArgumentError` naming the unknown keys, and
+  non-strict logs a warning through the ring's logger. The Rails how-to uses strict.
+- L6: record `Process.pid` when the ring and each managed provider are built. On a different pid,
+  `KeyRing#current` and managed `encrypt` raise `InvalidOperationError`, saying to build the ring after
+  fork. Decrypt stays allowed.
+
+**Decision needed:**
+- L5: .NET's binder also ignores unknown keys. Should strict be the default in Ruby (safer, but a parity
+  difference), or opt-in (parity, with the warning)? The recommendation is opt-in plus the warning, with
+  strict in every example.
+- L6: refuse after fork, or restart rotation in the child? Refusing is simpler and can't silently share
+  an encryption budget. The recommendation is to refuse.
+
+**Done when:** `buffer.dup` raises; an invalid UTF-16LE String is zeroed after a failed encrypt; a UTF-16
+encrypt with sensitive logging off transcodes once; a misspelled key raises under strict; encrypting in a
+forked child raises.
+
+---
+
+## Decisions
+
+All five recommendations were adopted on 2026-12-22.
+
+| # | Decision | Adopted |
+|---|---|---|
+| 1 | L19: fold ASCII only in DN matching, stricter than .NET | Yes, and file upstream |
+| 2 | M4: redirect allow-list (default: configured host) or strip credentials on cross-host redirects | Allow-list, and file upstream |
+| 3 | L5: strict `from_h` by default or opt-in | Opt-in, with a warning for unknown keys |
+| 4 | L6: refuse in a forked child, or restart rotation | Refuse |
+| 5 | L12: may Ruby's error messages drop names that .NET's keep? | Yes, if .NET keeps them, and file upstream |
+
+## Upstream follow-ups
+
+File these against hkdfguard-dotnet and hkdfguard-python once each Ruby fix lands, since the behaviour is
+shared: M4 (redirect host check), L19 (DN folding), L5 (unknown configuration keys), and L12 (names in
+messages) if .NET logs them. Also check whether M1's protection check applies to .NET's
+`X509CertificateLoader.LoadPkcs12`, which pairs the key with its certificate but may still accept an
+unprotected file.
+
+## Outside this plan
+
+- The observations that need no change: Vault `unwrap`'s `creation_path` (document it in the Vault
+  how-to), cached values never refreshed, Azure tokens as Strings (partly covered by M2),
+  `GoogleSecretManagerSecretCache::PROJECT` accepting `..`, `FlatConfiguration#fold`, and soft-fail
+  revocation.
+- The review's "Not covered" list: Windows and macOS were reviewed by reading only, so the first Windows
+  CI run and a macOS run of the native tests are reviews in themselves. The pinned root hash and SID
+  constants, dependency vulnerability scanning (add `bundle audit` to CI in group 3), and threaded stress
+  tests are separate work.

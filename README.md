@@ -198,6 +198,10 @@ By design, besides the above:
   itself, since OpenSSL can't use the key either holds: give it a `store_reader`, or export the
   certificate to a PKCS#12 file. A Linux provider key is read from a TSS2 key file or a `pkcs11:` URI,
   not a `handle:`.
+- A store's `Subject` matches ignoring the case of ASCII letters only, where .NET ignores case for
+  every letter: `CN=apı.example.com` (dotless ı) doesn't match `CN=api.example.com` here.
+- A PKCS#12 file holding a private key must have a MAC and keep the key encrypted, and the key must be
+  its certificate's, unless `File.AllowUnprotectedPrivateKey` is set.
 
 The full list, phase by phase, is in the [plan](docs/plans/ruby-port-plan.md#7-progress).
 
