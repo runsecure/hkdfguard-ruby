@@ -58,8 +58,45 @@ class VaultClientRedirectTest < Minitest::Test
       fake = vault
       fake.on("GET", "/v1/from") { [302, { "Location" => "#{other.address}/v1/again" }, ""] }
       other.on("GET", "/v1/again") { [302, { "Location" => "/v1/more" }, ""] }
-      assert_raises(V::VaultRedirectError) { client(fake, follow_redirects: true).read("from") }.reason
+      assert_raises(V::VaultRedirectError) do
+        client(fake, follow_redirects: true, redirect_hosts: [other.address]).read("from")
+      end.reason
     end
+  end
+
+  def test_a_redirect_to_another_host_is_refused_before_anything_is_sent_there
+    other = vault.json("GET", "/v1/to", { "data" => { "landed" => true } })
+    [other.address, "//127.0.0.1:#{other.port}/v1/to", "http://localhost:#{@vaults.first.port}/v1/to"]
+      .each_with_index do |location, index|
+      fake = vault
+      fake.on("GET", "/v1/from") { [307, { "Location" => index.zero? ? "#{location}/v1/to" : location }, ""] }
+      error = assert_raises(V::VaultRedirectError, location) do
+        client(fake, follow_redirects: true).read("from")
+      end
+
+      assert_equal "the redirect goes to another host than Vault's address, and redirect_hosts doesn't list it",
+                   error.reason
+    end
+    assert_empty other.received
+  end
+
+  def test_redirect_hosts_lists_where_else_a_redirect_may_go
+    other = vault.json("GET", "/v1/to", { "data" => { "landed" => true } })
+    fake = vault.on("GET", "/v1/from") { [307, { "Location" => "#{other.address}/v1/to" }, ""] }
+
+    assert client(fake, follow_redirects: true, redirect_hosts: [URI(other.address)]).read("from").data["landed"]
+    assert_equal TOKEN, other.received.last["x-vault-token"]
+    refusal = lambda do |hosts|
+      assert_raises(ArgumentError) { C.new(@protector, V::VaultClientOptions.new(redirect_hosts: hosts)) }.message
+    end
+
+    ["https://h/path", "h:8200", "https://u:p@h", "https://h?q", "ftp://h", "https://exa mple"].each do |host|
+      assert_equal "A redirect host must be scheme://host[:port], with nothing after it.", refusal.call([host]), host
+    end
+    assert_equal "redirect_hosts must be an Array.", refusal.call("https://h")
+    options = V::VaultClientOptions.new(redirect_hosts: ["https://h"])
+
+    refute_same options.redirect_hosts, options.dup.redirect_hosts
   end
 
   def test_refuses_a_downgrade
@@ -115,6 +152,30 @@ class VaultClientRedirectTest < Minitest::Test
     assert_kind_of C, C.new(@protector, V::VaultClientOptions.new(address: fake.address, namespace: ""))
   end
 
+  def test_a_switch_is_true_or_false_never_a_string
+    fake = vault
+    %i[allow_unencrypted_http follow_redirects enforce_read_your_writes_consistency].each do |switch|
+      ["false", 0, nil].each do |value|
+        error = assert_raises(ArgumentError, "#{switch}: #{value.inspect}") do
+          C.new(@protector, V::VaultClientOptions.new(address: fake.address, switch => value))
+        end
+
+        assert_equal "#{switch} must be true or false, not a #{value.class}.", error.message
+      end
+    end
+    ["false", 0].each do |value|
+      error = assert_raises(ArgumentError) do
+        C.new(@protector, V::VaultClientOptions.new(address: fake.address,
+                                                    tls: V::VaultTlsOptions.new(insecure_skip_verify: value)))
+      end
+
+      assert_equal "insecure_skip_verify must be true or false, not a #{value.class}.", error.message
+    end
+    unset = V::VaultTlsOptions.new(insecure_skip_verify: nil)
+
+    assert_kind_of C, C.new(@protector, V::VaultClientOptions.new(address: fake.address, tls: unset))
+  end
+
   def test_a_path_prefix_is_kept
     fake = vault.json("GET", "/proxy/v1/x", { "data" => { "via" => "proxy" } })
 
@@ -150,6 +211,12 @@ class VaultClientRedirectTest < Minitest::Test
     assert_equal "a%2Fb%20c", C.escape_path_segment("a/b c")
     assert_raises(ArgumentError) { C.escape_path_segment("a/../b", "path") }
     assert_raises(ArgumentError) { C.escape_path_segment("..", "path") }
+    assert_equal "A path parameter can't be empty (path).", assert_raises(ArgumentError) {
+      C.escape_path_segment("", "path")
+    }.message
+    assert_equal "A path parameter can't be empty (name).", assert_raises(ArgumentError) {
+      C.escape_name_segment(nil, "name")
+    }.message
     assert_equal "caf%C3%A9", C.escape_name_segment("café")
     assert_match(/names one path segment/, assert_raises(ArgumentError) do
       C.escape_name_segment("victim/rotate", "name")

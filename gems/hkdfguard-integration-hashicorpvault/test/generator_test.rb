@@ -215,6 +215,11 @@ class GeneratorTest < Minitest::Test
     api = files["system_api.rb"]
 
     assert_includes api, "HashiCorp Vault API )."
+    ["1.0\nputs 1", "1 0", "1.0#x"].each do |version|
+      assert_raises(G::Error, version.inspect) do
+        G::VaultClientGenerator.generate(self.class.spec(paths, '"XResponse": {"type": "object"}', version: version))
+      end
+    end
     assert_includes api, "# name: Overridden."
     # The read takes its own; only the delete, which doesn't override it, takes the path's.
     assert_equal 1, api.scan("# name: Shared.").size

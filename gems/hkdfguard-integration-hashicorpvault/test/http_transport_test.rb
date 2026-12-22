@@ -152,7 +152,61 @@ class HttpTransportTest < Minitest::Test
       transport(fake).request("GET", "slow", timeout: 0.2, read_limit: 10)
     end
 
-    assert_match(%r{\AVault request GET /v1/slow timed out after 200ms \(}, error.message)
+    assert_match(%r{\AVault request GET /v1/slow timed out after 200ms}, error.message)
+  end
+
+  def test_cutting_a_connection_already_closed_does_nothing
+    fake = vault.json("GET", "/v1/x", { "a" => 1 })
+    http = V::HttpTransport.const_get(:LimitedHttp).new("127.0.0.1", fake.port, nil)
+    http.start
+    http.instance_variable_get(:@socket).close
+
+    assert_nil http.cut!
+  end
+
+  def test_without_a_timeout_nothing_watches_the_exchange
+    fake = vault.json("GET", "/v1/x", { "a" => 1 })
+    threads = Thread.list.size
+    response = transport(fake).request("GET", "x", timeout: nil, read_limit: 1024)
+
+    assert_equal 200, response.status
+    assert_operator Thread.list.size, :<=, threads
+  end
+
+  def test_headers_trickled_in_time_out_with_the_whole_request
+    fake = vault.on("GET", "/v1/trickle") do
+      lambda do |socket|
+        socket.write("HTTP/1.1 200 OK\r\n")
+        60.times do |i|
+          socket.write("X-Line-#{i}: x\r\n")
+          sleep 0.05
+        end
+        socket.write("Content-Length: 0\r\n\r\n")
+      rescue IOError, SystemCallError
+        nil
+      end
+    end
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+    assert_raises(V::VaultTimeoutError) { transport(fake).request("GET", "trickle", timeout: 0.5, read_limit: 10) }
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 1.5
+  end
+
+  def test_a_head_longer_than_the_limit_is_refused
+    many = "#{(1..2000).map { |i| "X-Header-#{i}: #{'v' * 30}\r\n" }.join}Content-Length: 0\r\n\r\n"
+    endless = "X-Long: #{'v' * 100_000}"
+    [many, endless].each do |head|
+      fake = vault.on("GET", "/v1/big") do
+        lambda do |socket|
+          socket.write("HTTP/1.1 200 OK\r\n#{head}")
+        rescue IOError, SystemCallError
+          nil
+        end
+      end
+      error = assert_raises(V::HttpRequestError) { transport(fake).request("GET", "big", timeout: 5, read_limit: 10) }
+
+      assert_match(/status line and headers are longer than 65536 bytes/, error.message)
+    end
   end
 
   def test_a_slow_body_times_out

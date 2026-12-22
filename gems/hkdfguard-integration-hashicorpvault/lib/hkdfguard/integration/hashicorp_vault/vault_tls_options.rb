@@ -91,6 +91,10 @@ module HkdfGuard
         # store has no password, or one password_protector didn't protect; or a key store is combined
         # with the PEM it replaces.
         def settings(logger = nil)
+          unless [true, false, nil].include?(insecure_skip_verify)
+            raise ArgumentError, "insecure_skip_verify must be true or false, not a #{insecure_skip_verify.class}."
+          end
+
           roots = server_certificates
           certificate, key, chain = client_certificate
           Log.certificate_verification_skipped(logger) if insecure_skip_verify

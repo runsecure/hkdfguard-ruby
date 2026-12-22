@@ -26,7 +26,8 @@ module HkdfGuard
         REDIRECTS = [301, 302, 307, 308].freeze
         UNRESERVED = /[^A-Za-z0-9\-._~]/n
         PATH_CHARACTERS = %r{[^/A-Za-z0-9\-._~!$&'()*+,;=:@]}n
-        private_constant :HEALTH_PATH, :REDIRECTS, :UNRESERVED, :PATH_CHARACTERS
+        OTHER_HOST = "the redirect goes to another host than Vault's address, and redirect_hosts doesn't list it"
+        private_constant :HEALTH_PATH, :REDIRECTS, :UNRESERVED, :PATH_CHARACTERS, :OTHER_HOST
 
         # A request as callbacks see it: method, uri, and headers (lower-case names to Arrays of values),
         # which a request callback may add to.
@@ -59,9 +60,11 @@ module HkdfGuard
           raise ArgumentError, "A token protector is required." if token_protector.nil?
 
           options = (options || VaultClientOptions.new).dup
+          options.check_switches
           base, socket = self.class.send(:base_address, options)
           self.class.send(:check, options)
           @options = options
+          @redirect_origins = [VaultClientOptions.origin(URI(base))] + options.redirect_origins
           @token_protector = token_protector
           @logger = logger
           @sleeper = sleeper
@@ -255,6 +258,7 @@ module HkdfGuard
         # For the generated methods: a mount path or a secret's path, which may be several segments -
         # sent as one, its '/' escaped, which Vault decodes. A "." or ".." segment anywhere is refused.
         def self.escape_path_segment(value, parameter = "value")
+          raise ArgumentError, "A path parameter can't be empty (#{parameter})." if value.to_s.empty?
           if value.to_s.split("/", -1).intersect?([".", ".."])
             raise ArgumentError, "A path parameter can't hold a '.' or '..' segment: it would be resolved as a " \
                                  "relative path (#{parameter})."
@@ -268,6 +272,7 @@ module HkdfGuard
         # endpoint with the client's token), and '\' with it, which some proxies read as '/'.
         def self.escape_name_segment(value, parameter = "value")
           value = value.to_s
+          raise ArgumentError, "A path parameter can't be empty (#{parameter})." if value.empty?
           if value.match?(%r{[/\\]})
             raise ArgumentError,
                   "This parameter (#{parameter}) names one path segment, so can't hold '/' or '\\': Vault would " \
@@ -393,7 +398,7 @@ module HkdfGuard
 
           ArrayUtility.zero_memory(response.body)
           from = request.uri
-          location = location(from, response["location"])
+          location = VaultHttp.redirect_location(from, response["location"])
           fail_redirect = ->(reason) { raise VaultRedirectError.new(status, reason, location, request.method, from) }
           # Any other 3xx - 303, which would turn a write into a GET, among them - is never followed.
           fail_redirect.call("this redirect status is not followed") unless REDIRECTS.include?(status)
@@ -407,16 +412,8 @@ module HkdfGuard
                  (location.scheme == "http" && (@options.allow_unencrypted_http || VaultHttp.loopback?(location)))
             fail_redirect.call("the redirect would send the token over unencrypted http")
           end
+          fail_redirect.call(OTHER_HOST) unless @redirect_origins.include?(VaultClientOptions.origin(location))
           location
-        end
-
-        def location(from, header)
-          return nil if header.nil? || header.empty?
-
-          location = URI.parse(header)
-          location.absolute? ? location : URI.join(from, location)
-        rescue URI::Error
-          nil
         end
 
         # One request, sent until it succeeds, fails in a way not worth retrying, or runs out of retries.

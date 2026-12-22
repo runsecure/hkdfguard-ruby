@@ -39,7 +39,7 @@ module HkdfGuard
             return "The request body of #{methods(sent_by)}." unless sent_by.empty?
             return "The data #{methods(returned_by)} return#{'s' if returned_by.size == 1}." unless returned_by.empty?
 
-            "The #{name} schema."
+            "The #{RubyNames.comment(name)} schema."
           end
 
           def methods(operations)

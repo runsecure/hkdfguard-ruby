@@ -29,8 +29,13 @@ module HkdfGuard
         # answers only once it has caught up with the client's own writes. Default false.
         attr_accessor :enforce_read_your_writes_consistency
         # Follows one 301, 302, 307 or 308 redirect, with the token, when it stays on https (or http on
-        # loopback). Default false: a redirect is a VaultRedirectError.
+        # loopback) and goes to Vault's address or one of redirect_hosts. Default false: a redirect is a
+        # VaultRedirectError.
         attr_accessor :follow_redirects
+        # The other places a followed redirect may go, each "scheme://host[:port]" (a String or URI): a
+        # standby's api_addr, say. A redirect anywhere else is a VaultRedirectError, since it would carry
+        # the token, MFA credentials, custom headers and the body. Default empty: Vault's address only.
+        attr_accessor :redirect_hosts
         # The VaultTokenProvider every request is made with (VAULT_TOKEN); nil for none.
         attr_accessor :token
         # The namespace every request is made in (VAULT_NAMESPACE); nil for the root.
@@ -45,6 +50,7 @@ module HkdfGuard
           @retry_options = VaultRetryOptions.new
           @enforce_read_your_writes_consistency = false
           @follow_redirects = false
+          @redirect_hosts = []
           settings.each do |name, value|
             raise ArgumentError, "Unknown client setting '#{name}'." unless respond_to?(:"#{name}=")
 
@@ -56,6 +62,40 @@ module HkdfGuard
           super
           @tls = source.tls.dup
           @retry_options = source.retry_options.dup
+          @redirect_hosts = source.redirect_hosts.dup
+        end
+
+        SWITCHES = %i[allow_unencrypted_http follow_redirects enforce_read_your_writes_consistency].freeze
+
+        # Raises ArgumentError unless each switch is true or false: a String such as "false", bound from
+        # YAML or ENV without converting it, would otherwise read as true.
+        def check_switches
+          SWITCHES.each do |switch|
+            value = public_send(switch)
+            next if [true, false].include?(value)
+
+            raise ArgumentError, "#{switch} must be true or false, not a #{value.class}."
+          end
+        end
+
+        # [scheme, host, port] a request to uri goes to, the host compared ignoring case.
+        def self.origin(uri) = [uri.scheme.downcase, uri.hostname.downcase, uri.port]
+
+        # The origin of each of redirect_hosts. Raises ArgumentError for one that isn't scheme://host[:port].
+        def redirect_origins
+          raise ArgumentError, "redirect_hosts must be an Array." unless redirect_hosts.is_a?(Array)
+
+          redirect_hosts.map do |host|
+            uri = host.is_a?(URI::Generic) ? host : URI.parse(host.to_s)
+            unless %w[https http].include?(uri.scheme) && !uri.host.to_s.empty? && uri.path.to_s.delete("/").empty? &&
+                   uri.userinfo.nil? && uri.query.nil? && uri.fragment.nil?
+              raise ArgumentError, "A redirect host must be scheme://host[:port], with nothing after it."
+            end
+
+            self.class.origin(uri)
+          rescue URI::InvalidURIError
+            raise ArgumentError, "A redirect host must be scheme://host[:port], with nothing after it.", cause: nil
+          end
         end
 
         # Options from vault-client-go's environment variables: VAULT_ADDR, VAULT_AGENT_ADDR (which wins),

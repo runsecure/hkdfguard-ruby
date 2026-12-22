@@ -67,6 +67,10 @@ module HkdfGuard
           def tag_summary(tag) = KNOWN_TAGS.fetch(tag) { "Vault's \"#{tag}\" endpoints." }
 
           def header(spec)
+            unless spec.api_version.match?(/\A[\w.+-]*\z/)
+              raise Error, "openapi.json's info.version isn't a version: letters, digits, '.', '+', '-' and '_'."
+            end
+
             <<~RUBY
               # frozen_string_literal: true
 

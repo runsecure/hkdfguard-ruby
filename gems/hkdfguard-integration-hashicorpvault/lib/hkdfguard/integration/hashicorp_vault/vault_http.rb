@@ -74,6 +74,17 @@ module HkdfGuard
           "'#{without_query(uri)}'"
         end
 
+        # Where a Location header sends a request made to from: header resolved against from, so a
+        # relative or scheme-relative one ("//host/path") names its host; nil when it can't be read.
+        def redirect_location(from, header)
+          return nil if header.nil? || header.empty?
+
+          location = URI.parse(header)
+          location.absolute? ? location : URI.join(from, location)
+        rescue URI::Error
+          nil
+        end
+
         # uri (a URI) without its user info, query or fragment, any of which can hold a secret: for the
         # URIs errors keep.
         def without_query(uri)

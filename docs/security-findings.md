@@ -51,7 +51,7 @@ other operating systems).
 | M1 | Medium | Certificates | PKCS#12 loading doesn't match key to certificate or require protection | ☑ |
 | M2 | Medium | Azure cache | Tokens and `ENV` exposed through `inspect` | ☑ |
 | M3 | Medium | Release | `push_gems.rb` accepts "already pushed" without comparing content | ☑ |
-| M4 | Medium | Vault client | Followed redirect sends the token to any HTTPS host | ☐ |
+| M4 | Medium | Vault client | Followed redirect sends the token to any HTTPS host | ☑ |
 | M5 | Medium | Linux loader | Executable's `DT_RPATH` is not checked | ☐ |
 | L1 | Low | Crypto core | `SecretBuffer#dup` shares freed memory | ☐ |
 | L2 | Low | Crypto core | `PipelineDataProtector#encrypt` doesn't wipe on early failure | ☐ |
@@ -66,17 +66,17 @@ other operating systems).
 | L11 | Low | Vault cache | Oversized response body not wiped | ☑ |
 | L12 | Low | Caches | Secret names in logged error messages | ☑ |
 | L13 | Low | Azure cache | Non-object token response raises `TypeError` | ☑ |
-| L14 | Low | Vault client | Security switches read by truthiness | ☐ |
-| L15 | Low | Vault client | `request_timeout` not enforced on response headers | ☐ |
-| L16 | Low | Vault client | Empty path parameter accepted | ☐ |
-| L17 | Low | Vault client | Duplicate `auth` member raises `NoMethodError` on json < 3 | ☐ |
+| L14 | Low | Vault client | Security switches read by truthiness | ☑ |
+| L15 | Low | Vault client | `request_timeout` not enforced on response headers | ☑ |
+| L16 | Low | Vault client | Empty path parameter accepted | ☑ |
+| L17 | Low | Vault client | Duplicate `auth` member raises `NoMethodError` on json < 3 | ☑ |
 | L18 | Low | Certificates | PKCS#11 `pin-value` guard only checks the query part | ☑ |
 | L19 | Low | Certificates | DN case folding maps non-ASCII letters to ASCII | ☑ |
 | L20 | Low | Release | `check_gems.rb` misses extensions, executables, dependencies | ☑ |
 | L21 | Low | Build | `Rakefile` shell-quotes a path with `String#dump` | ☑ |
 | L22 | Low | Build | Lockfile and gemspec hardening gaps | ☑ |
 | L23 | Low | Release | Release workflow runs from the tagged commit's own copy | ☐ |
-| L24 | Low | Vault generator | Spec strings written raw into generated comments | ☐ |
+| L24 | Low | Vault generator | Spec strings written raw into generated comments | ☑ |
 | L25 | Low | Release | Reproducibility proven in one environment only | ☑ |
 
 ---

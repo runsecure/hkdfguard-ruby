@@ -28,6 +28,17 @@ class VaultJsonTest < Minitest::Test
     assert_equal "a", parsed.value["auth"]["accessor"]
   end
 
+  def test_a_token_whose_member_was_replaced_is_refused
+    # json 3 refuses a repeated member; json 2 keeps the last, which needn't be the object the token
+    # came from.
+    body = '{"auth":{"client_token":"hvs.x"},"auth":null}'
+
+    assert_raises(HkdfGuard::InvalidDataError) { parse(body) }
+    error = JSON.stub(:parse, { "auth" => nil }) { assert_raises(HkdfGuard::InvalidDataError) { parse(body) } }
+
+    assert_equal "The body holds auth more than once.", error.message
+  end
+
   def test_leaves_other_members_alone
     parsed = parse('{"auth":{"client_token":5,"other":{"client_token":"x"}},"wrap_info":"no","x":[1]}')
 

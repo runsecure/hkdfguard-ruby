@@ -38,8 +38,8 @@ module HkdfGuard
           errors = vault_errors(body)
           fields = { status_code: status, request_method: request_method, request_uri: request_uri }
           if errors
-            return new("#{status} #{reason}: #{errors.join(', ')}", errors: errors, raw_response_bytes: nil,
-                                                                    **fields)
+            return new("#{status} #{reason}: #{capped(errors.join(', '))}", errors: errors, raw_response_bytes: nil,
+                                                                            **fields)
           end
 
           raw = body.nil? || body.empty? ? nil : body.b
@@ -47,6 +47,16 @@ module HkdfGuard
           message += ": the response isn't Vault's error list (#{raw.bytesize} bytes, in raw_response_bytes)" if raw
           new(message, errors: [], raw_response_bytes: raw, **fields)
         end
+
+        # text, cut to VaultHttp::MAX_ERROR_BODY_BYTES: a message is logged, and the body can be as long as
+        # max_response_bytes. The whole list stays in #errors.
+        def self.capped(text)
+          limit = VaultHttp::MAX_ERROR_BODY_BYTES
+          return text if text.bytesize <= limit
+
+          "#{text.byteslice(0, limit).scrub('')}... (#{text.bytesize - limit} more bytes, in errors)"
+        end
+        private_class_method :capped
 
         # The errors body lists, as {"errors":[...]} (every one a string) or {"error":"..."}; nil when it
         # lists none, or isn't JSON.

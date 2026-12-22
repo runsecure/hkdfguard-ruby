@@ -251,13 +251,44 @@ observation that `VaultResponseError.create` doesn't cap the server's error text
   version, regenerate, and confirm the generated diff is empty.
 - Cap the joined `errors` text at `VaultHttp.read_errors`'s 64 KiB.
 
-**Decision needed:** M4 changes behaviour .NET shares (its `VaultClient.Requests.cs` makes the same
-checks and no host check). The recommendation is the allow-list, default on, matching the findings' fix,
-and an upstream issue. The less strict alternative is to keep following cross-host redirects but strip
-the token, custom headers, `X-Vault-MFA` and the body.
+**Decided (2026-12-22):** the allow-list, on by default, and an upstream issue (see Decisions, row 2).
+M4 changes behaviour .NET shares: its `VaultClient.Requests.cs` makes the same checks and no host check.
 
 **Done when:** the M4 test from the findings passes, `"false"` raises for each switch, the header-trickle
 test finishes within the timeout plus a margin, and the generator's regeneration test passes.
+
+**Status (2026-12-22): done, not yet committed.** As built:
+- **M4.** `VaultClientOptions#redirect_hosts` (default `[]`) lists other origins, each
+  `scheme://host[:port]` and nothing more; anything else raises `ArgumentError` when the client is
+  made. A redirect may go to the configured address's origin (scheme, host and port, compared without
+  case) or one listed there. Any other target raises `VaultRedirectError` before anything is sent to
+  it. The test covers another port, a scheme-relative `Location` and `localhost` for `127.0.0.1`, and
+  checks that the other server received nothing. The old two-hop test crossed ports, so it now lists
+  the second server.
+- **L14.** `allow_unencrypted_http`, `follow_redirects`, `enforce_read_your_writes_consistency` and
+  `VaultTlsOptions#insecure_skip_verify` must be `true`, `false` or `nil`. `"false"` or `0` raises
+  `ArgumentError` naming the switch and the class it got.
+- **L15.** A watchdog thread waits for the request's deadline and shuts the socket down
+  (`shutdown(SHUT_RDWR)`, not `Timeout.timeout`). The status line and headers are capped at 64 KiB,
+  counted as the socket buffer fills, so one endless line is refused too. One thing found on the way:
+  after the socket is shut, Net::HTTP reads the headers with EOF ignored and returns the partial
+  response as complete (a 200 with half its headers). So the client checks whether the watchdog fired
+  after reading, wipes the body and raises `VaultTimeoutError`. Timeout messages no longer carry a
+  "(detail)" suffix. Headers trickled in one byte at a time with a 0.5 s timeout now fail in under
+  1.5 s.
+- **L16.** `escape_path_segment` and `escape_name_segment` refuse `""` and `nil`.
+- **L17.** The token reader raises `InvalidDataError` when `auth` or `wrap_info` isn't an object.
+  The json range stays `>= 2.7, < 4`. json 3 already refuses duplicate keys, so the test stubs the
+  parser to reach the guard.
+- **L24.** The generator refuses a spec version outside `[\w.+-]*` and writes paths and schema names
+  through `RubyNames.comment`. `rake vault:generate` rewrote all 81 files with no diff.
+- **Error text.** `VaultResponseError`'s message cuts the joined errors at 64 KiB and adds
+  "... (N more bytes, in errors)". `errors` keeps them all.
+- To satisfy RuboCop's class length, the option checks moved from `VaultClient` to
+  `VaultClientOptions`, and the redirect `Location` parsing moved to `VaultHttp.redirect_location`.
+- Checks: each new test fails on the old code. The Vault gem is at 100% line and branch coverage
+  (194 runs). The full `rake test` passes. Both Vault gems pass on Ruby 3.3.14 in Docker.
+- Still to do: file M4 upstream.
 
 ---
 

@@ -32,7 +32,12 @@ module HkdfGuard
                              end
           scanner.finish!
           value = JSON.parse(body.force_encoding(Encoding::UTF_8))
-          tokens.each { |(member, name), token| value[member][name] = token }
+          # On json 2.x a repeated member's last value wins, which may not be the object the token came from.
+          tokens.each do |(member, name), token|
+            raise InvalidDataError, "#{what} holds #{member} more than once." unless value[member].is_a?(Hash)
+
+            value[member][name] = token
+          end
           Parsed.new(value, envelope)
         rescue Scanner::SyntaxError, JSON::ParserError
           raise InvalidDataError, "#{what} isn't valid JSON.", cause: nil

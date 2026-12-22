@@ -78,7 +78,7 @@ module HkdfGuard
           end
 
           def remarks(operation, parameters)
-            text = "#{operation.verb} /v1#{operation.path}"
+            text = "#{operation.verb} /v1#{RubyNames.comment(operation.path)}"
             text << " with list=true" if parameters.lists
             text << "."
             text << " #{RubyNames.comment(operation.description)}" if operation.summary && operation.description

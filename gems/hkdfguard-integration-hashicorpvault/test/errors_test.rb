@@ -23,6 +23,19 @@ class VaultErrorsTest < Minitest::Test
     assert_kind_of HkdfGuard::Error, error
   end
 
+  def test_a_long_error_list_is_cut_in_the_message_and_kept_whole
+    errors = ["e" * 40_000, "f" * 40_000]
+    error = create(JSON.generate("errors" => errors))
+    shown = error.message.delete_prefix("403 Forbidden: ")
+    joined = errors.join(", ")
+    limit = V::VaultHttp::MAX_ERROR_BODY_BYTES
+
+    assert shown.start_with?(joined.byteslice(0, limit)), "the message keeps the first #{limit} bytes"
+    assert_match(/\.\.\. \(#{joined.bytesize - limit} more bytes, in errors\)\z/, shown)
+    assert_operator shown.bytesize, :<, limit + 50
+    assert_equal errors, error.errors
+  end
+
   def test_reads_a_single_error
     assert_equal "400 Bad Request: bad thing",
                  create('{"error":"bad thing"}', status: 400, reason: "Bad Request").message

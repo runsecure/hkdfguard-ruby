@@ -205,6 +205,9 @@ By design, besides the above:
   every letter: `CN=apı.example.com` (dotless ı) doesn't match `CN=api.example.com` here.
 - A PKCS#12 file holding a private key must have a MAC and keep the key encrypted, and the key must be
   its certificate's, unless `File.AllowUnprotectedPrivateKey` is set.
+- The Vault client follows a redirect only to its address's own scheme, host and port, or to an origin
+  in `redirect_hosts`; .NET follows one to any host. Its switches must be `true` or `false`, and
+  `request_timeout` also bounds reading the response's headers, which are capped at 64 KiB.
 
 The full list, phase by phase, is in the [plan](docs/plans/ruby-port-plan.md#7-progress).
 

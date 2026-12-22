@@ -75,9 +75,15 @@ which copies them.
 
 `VaultClientOptions` also sets `request_timeout` (seconds, 60 by default, for the whole request
 including retries; 0 for none), `max_response_bytes` (16 MiB by default), `retry_options` (a
-`VaultRetryOptions`), `rate_limiter` (a `VaultRateLimiter`), `follow_redirects`, `namespace` and
-`enforce_read_your_writes_consistency`. `address` may also be `unix:///path/to/agent.sock`, for a
-Vault Agent's socket.
+`VaultRetryOptions`), `rate_limiter` (a `VaultRateLimiter`), `follow_redirects`, `redirect_hosts`,
+`namespace` and `enforce_read_your_writes_consistency`. `address` may also be
+`unix:///path/to/agent.sock`, for a Vault Agent's socket. The switches (`allow_unencrypted_http`,
+`follow_redirects`, `enforce_read_your_writes_consistency` and `VaultTlsOptions#insecure_skip_verify`)
+must be `true`, `false` or `nil`: a string such as `"false"` raises `ArgumentError`.
+
+A followed redirect may go only to the address's own scheme, host and port, or to an origin listed in
+`redirect_hosts` (`["https://vault-2.example.com:8200"]`). Any other target raises
+`VaultRedirectError` before the token is sent there.
 
 > **Security:** The address must be `https`. Plain `http` is allowed only on a loopback address (a
 > local Vault Agent or dev server), or when you set `allow_unencrypted_http`, because every request
@@ -306,7 +312,7 @@ end
 | A token lookup's `data.id` | The token | Overwritten with `*` before parsing |
 | Address | Any scheme | `https`, or `http` on loopback; any other `http` needs `allow_unencrypted_http` |
 | Unix domain sockets | Yes | Yes (`unix:///path`, or `VAULT_AGENT_ADDR`) |
-| Redirects | Follows one, never `https` to `http` | Refused (`VaultRedirectError`) unless `follow_redirects` is set; then one 301, 302, 307 or 308, never `https` to `http`, and never to plain `http` off loopback |
+| Redirects | Follows one, never `https` to `http`, to any host | Refused (`VaultRedirectError`) unless `follow_redirects` is set; then one 301, 302, 307 or 308, to the address's own origin or one in `redirect_hosts`, never `https` to `http`, and never to plain `http` off loopback |
 | Address with a path | Path dropped | Kept as a prefix, for Vault behind a reverse proxy |
 | Free-form values | `map[string]interface{}` | Hashes sent and returned |
 | Optional fields | Zero values left out (`omitempty`) | `nil` by default and left out, so `false` and `0` can be sent |
