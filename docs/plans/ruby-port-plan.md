@@ -384,8 +384,39 @@ Differences from .NET:
     `CreateFromEncryptedPem` requires; no key is ever prompted for. A legacy (RC2) PKCS#12 file is
     refused with how to export it again with AES-256.
 
+### Done: Phase 7, except the interop driver (2026-12-22)
+
+| Part | Done |
+|---|---|
+| Building | `rake build` builds every gem into `pkg/`, reproducibly (`SOURCE_DATE_EPOCH`, or the last commit's time): two builds give the same bytes. The built gems install into an empty `GEM_HOME` and load. |
+| Checks | `scripts/check_gems.rb` (`rake build:check`): one gem per folder and nothing else, one version (equal to the tag), MPL-2.0 and the repository's LICENSE, MFA required to push, sibling dependencies pinned exactly and published, files only under `lib/hkdfguard/`, no file in two gems, the meta-gem's core dependencies. |
+| CI | `ci.yml` is callable by the release, its actions pinned to commit SHAs, and gains a `gems` job: build twice, compare, check. |
+| Release | `release.yml`: the tag must be annotated, on `main`, signed by a key in `main`'s `.github/release-signers` (the same signer as hkdfguard-dotnet), naming itself and the commit, and equal to `v` + `VERSION`; then CI, then build, upload and check; then, in the `github-release` environment, Sigstore build provenance and the GitHub Release with `SHA256SUMS`; then, in the `rubygems` environment, RubyGems trusted publishing. `scripts/push_gems.rb` pushes each gem after its dependencies, skips versions already pushed, and holds back a gem whose dependency failed. Both workflows pass actionlint (with shellcheck). Neither has run on GitHub yet. |
+| Docs | README: install, example, native access, "What Ruby can't promise", differences from .NET, building, releasing and verifying. How-tos: a Rails application (in place of `HkdfGuard.DependencyInjection`), configuration templates, certificate options, a certificate's password as a protected secret, the Vault client. `docs/release-notes.md` for 0.9.4. |
+
+**The interop driver is still blocked upstream.** `hkdfguard-interop-tests` predates the native
+design in every port:
+- Its .NET driver references `HkdfGuard.CryptoProvider.AesGcm256` and `HkdfGuard.KeyWrapping.*`,
+  which hkdfguard-dotnet no longer has; its Python driver imports `hkdfguard.keywrapping.*`, which
+  hkdfguard-python 0.9.4 removed. Neither driver builds against its port today.
+- Every consumer must unwrap `dek.wrapped` in process and compare the DEK's SHA-256. In the native
+  design the DEK never leaves the native library, so no port can make that check.
+- Every producer must write the `pipeline/` folder through its port's `SecretPipelineWriter`, which
+  the Ruby port doesn't have (the pipeline is out of scope).
+
+For Ruby to join, the harness needs: the DEK check replaced by one the native design allows (for
+example, a value the producer encrypted that the consumer must decrypt, which every consumer already
+does); network wrappers dropped, since a DEK now reaches a host only through `hkdfguard wrap`; and a
+consumer-only driver role. Ruby's driver would then be `consume --wrapper native` and
+`cache --store ...`, reading the release through `KeyRingBuilder` and `NativeCryptoProviderFactory`.
+
 ### Next
 
-Phase 7 (interop, docs, release). Before 1.0: run the real-store tests once against each cloud, add a
-Windows CI runner to verify both Windows system layers, and decide whether the Windows store and macOS
-keychain sources stay caller-supplied.
+Before 1.0:
+- The upstream harness change above, then a Ruby consumer driver in `hkdfguard-interop-tests`.
+- Push the branch and let CI run: the Windows runner is the first run of the Windows system layers
+  (`windows/system.rb`, `secure_file/windows_system.rb`), and the workflows' first run on GitHub.
+- The one-time release setup in the README (environments, trusted publishers, tag ruleset), then a
+  0.9.4 pre-release to try the release workflow end to end.
+- Run the real-store tests once against each cloud.
+- Decide whether the Windows store and macOS keychain certificate sources stay caller-supplied.

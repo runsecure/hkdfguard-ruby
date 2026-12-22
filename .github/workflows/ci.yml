@@ -1,12 +1,20 @@
+# Tests every push and pull request, and every release (release.yml calls this before it builds):
+# each gem at 100% line and branch coverage on Linux, macOS and Windows with Ruby 3.3 and 3.4,
+# RuboCop, and the gems built and checked as a release builds and checks them.
 name: CI
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
+
+# Third-party actions are pinned to full commit SHAs, not tags: a tag can be moved to different code
+# after the fact, a commit SHA cannot. The trailing comment names the release each SHA is. To update
+# one: git ls-remote https://github.com/<action> refs/tags/<tag> (for an annotated tag, the ^{} line).
 
 jobs:
   test:
@@ -18,8 +26,10 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
         ruby: ["3.3", "3.4"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: ruby/setup-ruby@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
@@ -31,9 +41,31 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: ruby/setup-ruby@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           ruby-version: "3.4"
           bundler-cache: true
       - run: bundle exec rubocop
+
+  # The gems a release would publish, built twice to show the build is reproducible, then checked.
+  # Without Bundler: building runs only the gemspecs and RubyGems, never a development dependency.
+  gems:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: "3.4"
+      - name: Build twice and compare
+        run: |
+          rake build
+          sha256sum pkg/*.gem > "$RUNNER_TEMP/first.sha256"
+          rake build
+          sha256sum --check --quiet "$RUNNER_TEMP/first.sha256"
+      - name: Check the gems
+        run: rake build:check

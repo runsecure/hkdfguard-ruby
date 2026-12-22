@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "fileutils"
 require "rbconfig"
 
 GEMS = Dir[File.join(__dir__, "gems", "*")].select { |dir| File.directory?(dir) }.sort
@@ -42,6 +43,38 @@ task :licenses do
     File.exist?(File.join(dir, "LICENSE")) && File.binread(File.join(dir, "LICENSE")) == license
   end
   abort("LICENSE missing or different in: #{bad.map { |d| File.basename(d) }.join(', ')}") unless bad.empty?
+end
+
+PKG = File.join(__dir__, "pkg")
+
+# The time every file in a gem is stamped with: SOURCE_DATE_EPOCH when set, else the last commit's
+# time, so the same commit builds the same bytes.
+def source_date_epoch
+  ENV.fetch("SOURCE_DATE_EPOCH") do
+    stamp = `git -C #{__dir__.dump} log -1 --format=%ct`.strip
+    stamp.empty? ? nil : stamp
+  end
+end
+
+desc "Build every gem into pkg/, reproducibly (SOURCE_DATE_EPOCH, or the last commit's time)"
+task :build do
+  FileUtils.rm_rf(PKG)
+  FileUtils.mkdir_p(PKG)
+  env = { "SOURCE_DATE_EPOCH" => source_date_epoch }
+  GEMS.each do |dir|
+    gemspec = Dir[File.join(dir, "*.gemspec")].first
+    output = File.join(PKG, "#{File.basename(gemspec, '.gemspec')}-#{File.read('VERSION').strip}.gem")
+    ok = system(env, Gem.ruby, "-S", "gem", "build", File.basename(gemspec), "--output", output, "--quiet",
+                chdir: dir)
+    abort("Building #{File.basename(dir)} failed") unless ok
+  end
+end
+
+desc "Check the gems in pkg/ before publishing them (TAG=vX.Y.Z also checks the version against it)"
+task "build:check" do
+  args = [File.join(__dir__, "scripts", "check_gems.rb"), PKG]
+  args += ["--tag", ENV["TAG"]] if ENV["TAG"]
+  abort("The gems in pkg/ failed their checks") unless system(Gem.ruby, *args)
 end
 
 namespace :vault do

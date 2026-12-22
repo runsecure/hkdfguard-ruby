@@ -1,8 +1,12 @@
 # hkdfguard-ruby
 
-A Ruby port of the HkdfGuard libraries (everything in `hkdfguard-dotnet` except the
-`HkdfGuard.Pipeline.*` projects). The plan and progress are in
+HkdfGuard for Ruby: encrypted secrets and configuration under a key the host's TPM, Secure Enclave or
+Platform Crypto Provider holds. A port of the HkdfGuard libraries (everything in `hkdfguard-dotnet`
+except the `HkdfGuard.Pipeline.*` projects), with the same formats byte for byte: a value encrypted by
+any port decrypts here, and the other way round. The plan and progress are in
 [docs/plans/ruby-port-plan.md](docs/plans/ruby-port-plan.md).
+
+Version 0.9.4. Ruby 3.3 or later, linked against OpenSSL 3.
 
 ## Gems
 
@@ -27,6 +31,129 @@ A Ruby port of the HkdfGuard libraries (everything in `hkdfguard-dotnet` except 
 | `hkdfguard-integration-configurationresolver` | `ConfigurationItemResolver` and its value providers, `ProtectedCacheValueProvider`, and `ResolvingProtectedCacheCollection`: resolves `${name}` items in templates from protected caches, writing values straight into a `SecretBuffer` |
 | `hkdfguard-options-certificate` | `CertificateOptions`, their validator, and `CertificateOptionsLoader`: a TLS certificate from a PKCS#12 or PEM file, or with a key a Linux OpenSSL provider (`tpm2`, `pkcs11`) holds, optionally pinned by thumbprint |
 | `hkdfguard` | A meta-gem that requires the core gems (diagnostics through native). Add the others as needed |
+
+
+Install the core with `gem "hkdfguard"`, and add the others as needed:
+
+```ruby
+gem "hkdfguard"
+gem "hkdfguard-encryptedconfiguration"
+gem "hkdfguard-cache-jsonsecretsfile"
+```
+
+Every gem's version is the same, and each depends on its siblings at exactly that version.
+
+## Example
+
+A key ring over a key file the native library opens, and configuration whose secrets are stored
+encrypted:
+
+```ruby
+require "hkdfguard"
+require "hkdfguard/encrypted_configuration"
+
+ring = HkdfGuard::DataEncryptionKey::KeyRingBuilder.new
+         .with_service_name("com.example.orders")
+         .with_crypto_provider_factory(HkdfGuard::Native::NativeCryptoProviderFactory.new)
+         .with_key_file(1, "/Library/Application Support/HkdfGuard/keys/orders.v1.key")
+         .build
+
+config = HkdfGuard::EncryptedConfiguration::ProtectedConfiguration.new(ENV, ring)
+secret = config.decrypt_bytes("ConnectionStrings:Orders") # a SecretBuffer, or nil
+begin
+  secret.with_bytes { |text| connect(text) } # a copy, wiped when the block returns
+ensure
+  secret&.close
+end
+config["Host"]                                # plain values read as before
+ring.close
+```
+
+Each value is bound to its key: one moved under another key fails authentication. A value is
+written as `enc::v<version>::<base64>`, by any port's `DataProtector` for
+`ProtectedConfigurationPurpose.for(key)`, or by a secrets pipeline.
+
+For development without the native library, `HkdfGuard::CryptoProvider::Managed::ManagedCryptoProviderFactory`
+and `.with_ephemeral_key(1)` give a ring whose key lives only in memory.
+
+How-tos: [a Rails application](docs/how-to/configure-a-rails-application.md),
+[resolving configuration templates](docs/how-to/resolve-configuration-templates.md),
+[certificate options](docs/how-to/use-certificate-options.md),
+[a certificate's password as a protected secret](docs/how-to/protect-a-certificate-password.md), and
+[the HashiCorp Vault client](docs/how-to/use-hashicorp-vault-client.md).
+
+## Native access
+
+`hkdfguard-native` opens key files through the HkdfGuard native library, installed separately with
+its own package, and called through Fiddle (Ruby's standard library; not the `ffi` gem, whose C
+extension would load from a usually user-writable gem directory before any check runs). The library is
+opened only by its absolute path, and only after `hkdfguard-native-interop` has verified it:
+
+- **macOS** (Apple silicon, 13 or later): `/Library/Application Support/HkdfGuard/v1/libhkdfguard.dylib`,
+  else the per-user install. Owner and permissions of the file and every folder above it, no
+  injecting `DYLD_*` variable, the HkdfGuard team's Developer ID signature and its revocation, version
+  0.9.4 or later, and, once loaded, that the image dyld mapped is the file checked.
+- **Linux**: `libhkdfguard.so.1` in the multiarch directory or `/usr/lib64`. Root ownership of every
+  path walked, `LD_LIBRARY_PATH`/`LD_PRELOAD`/`LD_AUDIT` in the environment the process started with,
+  every object the dynamic linker would load (asked in list mode, which runs none of them), and after
+  loading, every object it did load.
+- **Windows**: `%ProgramFiles%\HkdfGuard\v1\HkdfGuard.dll`, its ACLs, publisher signature, PE header
+  and version, with imports from System32 only. The decision logic is tested on every OS, but the
+  Windows system calls themselves (here and in `TrustedFile`) haven't yet run on Windows: CI's Windows
+  runner is their first test.
+
+Any failed check raises; there is no fallback and no override. Calls that need a KEK work only for a
+service provisioned beforehand. `HkdfGuard::Native::Interop::ProcessHardening.apply` opts the whole
+process in to the native library's hardening (no core dumps, no same-user debugger or memory access);
+its strict form needs a Hardened Runtime signature on the executable, which a stock `ruby` binary
+doesn't have.
+
+## What Ruby can't promise
+
+The .NET libraries keep secrets in pinned memory they zero, and a process can't be changed from
+inside without its own code being loaded. Ruby offers less, and these gems can't make up for it:
+
+- **Copies the gems never see.** A secret in a Ruby String can be copied by the interpreter before
+  it reaches a gem: by string building, encoding conversion, `JSON.parse`, `Net::HTTP`'s header and
+  body handling, OpenSSL's buffers, and the garbage collector, which can move (and with compaction,
+  copy) a String's bytes. A frozen String can't be wiped at all. So the gems keep secrets in
+  `HkdfGuard::SecretBuffer`s, memory allocated outside the Ruby heap and zeroed on `wipe`, `close` and
+  by a finalizer; take values as `decrypt_bytes` and read them with `with_bytes`, whose copy is
+  wiped when the block returns. `decrypt`, which returns a String, can't be wiped: use it only where
+  a String is what the next library needs anyway.
+- **Buffers below the capture.** The remote caches capture a response body as it arrives and wipe
+  it, but not what `Net::HTTP` and OpenSSL held while it was read.
+- **The managed cipher's key.** `OpenSSL::Cipher` copies its key into OpenSSL's context, as .NET's
+  does. OpenSSL clears it when the context is freed, but that happens when the garbage collector
+  frees the `Cipher`, at a time Ruby doesn't let the gems choose.
+- **Code in the same process.** Any Ruby code in the process can redefine any method, these gems'
+  included, and C extensions load from gem directories before any check here runs. The gems verify
+  *which file* the native library is, not that nothing else in the process has been tampered with.
+  Run with a root-owned Ruby and gems, a frozen bundle (`bundle config set frozen true`), no `RUBYOPT`
+  or `RUBYLIB`, and a service environment no one else can change.
+- **No async APIs.** .NET's `*Async` members are synchronous here; long work (key rotation) runs on a
+  thread, and remote fetches block their caller.
+
+## Differences from .NET
+
+By design, besides the above:
+
+- `close` (idempotent) replaces `Dispose`; durations are seconds; methods are snake_case.
+- Errors are a hierarchy under `HkdfGuard::Error`, named after .NET's exceptions
+  (`CryptographicError`, `AuthenticationTagMismatchError`, `KeyNotFoundError`, ...), with the same
+  messages where .NET's tests pin them. `ArgumentError` is Ruby's own.
+- The caches for Azure Key Vault and Google Secret Manager call the REST APIs, not an SDK. Azure ships
+  `AzureCliCredential` and `ManagedIdentityCredential` instead of `DefaultAzureCredential`; Google takes
+  a googleauth credential or anything answering `token(scope)`.
+- The Vault client makes one connection per request with `Net::HTTP`, and its generated methods are
+  snake_case (`secrets.kv_v2_read`).
+- `CertificateOptionsLoader` returns a `LoadedCertificate` (certificate, key, chain) that configures an
+  `OpenSSL::SSL::SSLContext`. It doesn't read the Windows certificate store or the macOS keychain
+  itself, since OpenSSL can't use the key either holds: give it a `store_reader`, or export the
+  certificate to a PKCS#12 file. A Linux provider key is read from a TSS2 key file or a `pkcs11:` URI,
+  not a `handle:`.
+
+The full list, phase by phase, is in the [plan](docs/plans/ruby-port-plan.md#7-progress).
 
 ## Development
 
@@ -79,3 +206,58 @@ openssl req -provider tpm2 -provider default -new -x509 -key key.pem -subj "/CN=
 
 Integration tests run against the installed native library and a provisioned test service. Set
 `HKDFGUARD_TEST_SERVICE` to choose the service. If no provisioned service is found, the tests are skipped.
+
+## Building and releasing
+
+```sh
+bundle exec rake build         # every gem into pkg/, reproducibly
+bundle exec rake build:check   # the checks a release runs: TAG=v0.9.4 also checks the version
+```
+
+A gem's bytes depend only on the commit: every file is stamped with `SOURCE_DATE_EPOCH`, or the last
+commit's time. CI builds every gem twice and compares them.
+
+`.github/workflows/ci.yml` tests every push and pull request on Linux, macOS and Windows with Ruby 3.3
+and 3.4, runs RuboCop, and builds and checks the gems. `.github/workflows/release.yml` publishes every
+gem together when a version tag is pushed:
+
+1. The tag must be an annotated tag on `main`, signed (SSH) by a key in `main`'s
+   `.github/release-signers`, naming itself and the tagged commit, and equal to `v` + `VERSION`.
+2. CI runs again, then the gems are built, uploaded and checked (`scripts/check_gems.rb`: one gem per
+   folder, one version, the license, sibling dependencies pinned exactly, files only under
+   `lib/hkdfguard/`, no file in two gems).
+3. In the `github-release` environment: build provenance is attested for every gem (Sigstore,
+   keyless), and a GitHub Release is created with the gems and their SHA-256 sums.
+4. In the `rubygems` environment: the same gems are pushed to RubyGems.org, each after its
+   dependencies, with trusted publishing, so no API key is stored. A re-run skips versions already
+   pushed.
+
+To release: set `VERSION`, merge to `main`, then:
+
+```sh
+git tag -s v0.9.4 -m v0.9.4
+git push origin v0.9.4
+```
+
+A version RubyGems calls a pre-release (`1.1.0.rc1`), and any 0.x version, is a GitHub pre-release.
+
+One-time setup, before the first release:
+
+- Environments `github-release` and `rubygems`, each restricted to `v*` tags, with required
+  reviewers: a version pushed to RubyGems.org can be yanked, never replaced.
+- On RubyGems.org, a trusted publisher on every gem for repository `runsecure/hkdfguard-ruby`,
+  workflow `release.yml`, environment `rubygems`. For a gem not yet published, a pending trusted
+  publisher, and the repository variable `RUBYGEMS_OWNER_ID` set to the owning account's ID.
+- A tag ruleset for `v*` tags, restricting who may create, update or delete them. Anyone who can push a
+  tag runs the tagged commit's own copy of the workflow, so the ruleset and the environments'
+  reviewers are the controls that hold.
+
+### Verifying a gem
+
+```sh
+gh attestation verify hkdfguard-abstractions-0.9.4.gem --repo runsecure/hkdfguard-ruby \
+  --signer-workflow runsecure/hkdfguard-ruby/.github/workflows/release.yml --source-ref refs/tags/v0.9.4
+```
+
+Or compare it with the release's `SHA256SUMS`, or build the tagged commit yourself (`rake build`) and
+compare the bytes.
