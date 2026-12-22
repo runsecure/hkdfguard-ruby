@@ -156,6 +156,8 @@ module HkdfGuard
         return SecretJsonBody.capture_keys(response.body, sink, @data_path) if response.success?
 
         refuse(path, response)
+      ensure
+        ArrayUtility.zero_memory(response&.body)
       end
 
       def send_request(path, protected_token)
@@ -177,8 +179,9 @@ module HkdfGuard
         ArrayUtility.zero_memory(response.body)
         return nil if response.status == 404 && errors&.empty?
 
-        detail = errors.nil? || errors.empty? ? "" : ": #{errors.join('; ')}"
-        message = "Vault refused to read '#{path}': #{response.status} #{response.reason}#{detail}"
+        detail = errors.nil? || errors.empty? ? "" : ": #{LoggedNames.withhold(errors.join('; '), path)}"
+        what = LoggedNames.shown? ? "'#{path}'" : "a secret"
+        message = "Vault refused to read #{what}: #{response.status} #{response.reason}#{detail}"
         raise Vault::HttpRequestError.new(message, status_code: response.status)
       end
     end

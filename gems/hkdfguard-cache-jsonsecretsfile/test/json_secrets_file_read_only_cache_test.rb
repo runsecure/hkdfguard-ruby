@@ -48,6 +48,7 @@ class JsonSecretsFileReadOnlyCacheTest < Minitest::Test
     assert_equal "välue".b, c.decrypt_bytes("ITEM").read
     assert_operator c.max_decrypted_length("Item"), :>=, 6
     assert_equal File.join(@dir, "secrets.json"), c.file_path
+    assert_inspect_hides c, "item"
   end
 
   def test_the_file_is_read_once_even_by_concurrent_lookups_then_served_from_memory

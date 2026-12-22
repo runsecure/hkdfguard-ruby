@@ -118,23 +118,33 @@ class HashiCorpVaultSecretCacheTest < Minitest::Test
   end
 
   def test_refusals_carry_vaults_status_and_errors
-    fake = vault.json("GET", "/v1/secret/data/denied", { "errors" => ["permission denied", "x"] }, status: 403)
+    fake = vault.json("GET", "/v1/secret/data/payroll", { "errors" => ["permission denied", "x"] }, status: 403)
     fake.json("GET", "/v1/secret/data/nomount", { "errors" => ["no handler for route"] }, status: 404)
     fake.on("GET", "/v1/secret/data/proxy") { [404, {}, "<html>not found</html>"] }
     fake.json("GET", "/v1/secret/data/bad", {}, status: 400)
     cache = cache(fake)
 
-    error = assert_raises(V::HttpRequestError) { cache.decrypt("denied") }
+    error = assert_raises(V::HttpRequestError) { cache.decrypt("payroll") }
 
-    assert_equal "Vault refused to read 'denied': 403 Forbidden: permission denied; x", error.message
+    assert_equal "Vault refused to read a secret: 403 Forbidden: permission denied; x", error.message
     assert_equal 403, error.status_code
-    assert_equal "Vault refused to read 'nomount': 404 Not Found: no handler for route",
-                 assert_raises(V::HttpRequestError) { cache.decrypt("nomount") }.message
-    assert_equal "Vault refused to read 'proxy': 404 Not Found",
-                 assert_raises(V::HttpRequestError) { cache.decrypt("proxy") }.message
-    assert_equal "Vault refused to read 'bad': 400 Bad Request",
+    HkdfGuardTest.with_sensitive_logging(HkdfGuard::Diagnostics::Telemetry::CACHE) do
+      assert_equal "Vault refused to read 'nomount': 404 Not Found: no handler for route",
+                   assert_raises(V::HttpRequestError) { cache.decrypt("nomount") }.message
+      assert_equal "Vault refused to read 'proxy': 404 Not Found",
+                   assert_raises(V::HttpRequestError) { cache.decrypt("proxy") }.message
+    end
+    assert_equal "Vault refused to read a secret: 400 Bad Request",
                  assert_raises(V::HttpRequestError) { cache.decrypt("bad") }.message
     assert_equal 4, fake.received.size
+  end
+
+  def test_vaults_errors_are_told_without_the_secrets_name
+    fake = vault.json("GET", "/v1/secret/data/Payroll", { "errors" => ["1 error: secret/data/payroll denied"] },
+                      status: 403)
+
+    assert_equal "Vault refused to read a secret: 403 Forbidden: 1 error: secret/data/[name withheld] denied",
+                 assert_raises(V::HttpRequestError) { cache(fake).decrypt("Payroll") }.message
   end
 
   def test_retries_transient_failures
@@ -209,6 +219,22 @@ class HashiCorpVaultSecretCacheTest < Minitest::Test
     assert_raises(HkdfGuard::InvalidDataError) { cache.decrypt("html") }
     assert_match(/1048576 bytes or more/, assert_raises(HkdfGuard::InvalidDataError) { cache.decrypt("huge") }.message)
     assert_equal 2, fake.received.size
+  end
+
+  def test_a_response_body_is_wiped_whatever_its_answer
+    bodies = []
+    transport = lambda do |*, **|
+      body = %({"data":{"data":{"value":"#{'s' * C::SecretJsonBody::MAX_BODY_LENGTH}"}}})
+      bodies << body
+      HkdfGuard::Integration::HashiCorpVault::HttpTransport::Response.new(status: 200, reason: "OK", body: body)
+    end
+    cache = cache(vault)
+
+    cache.instance_variable_get(:@transport).stub(:request, transport) do
+      assert_raises(HkdfGuard::InvalidDataError) { cache.decrypt("huge") }
+    end
+    assert_equal 1, bodies.size
+    assert_equal "\0" * bodies.first.bytesize, bodies.first.b
   end
 
   def test_over_tls

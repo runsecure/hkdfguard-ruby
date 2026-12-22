@@ -28,6 +28,7 @@ class FilePerSecretCacheTest < Minitest::Test
     assert_equal "s3cret ü".b, c.decrypt_bytes("db-password").read
     assert_operator c.max_decrypted_length("db-password"), :>=, "s3cret ü".bytesize
     assert_equal @dir, c.folder_path
+    assert_inspect_hides c, "db-password"
   end
 
   def test_twenty_random_secrets_are_only_ciphertext_on_disk_and_served_from_memory_once_loaded

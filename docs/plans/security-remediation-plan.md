@@ -68,7 +68,7 @@ the risk is low either way.
 **Done when:** the M1 and L18 tests from the findings pass, a crafted-header PEM is refused, and
 `CN=apı.example.com` no longer matches `CN=api.example.com`.
 
-**Status (2026-12-22): done, not yet committed.** As built:
+**Status (2026-12-22): done, committed in `a40ed50`.** As built:
 - `Loader#from_pkcs12` takes the file options. A store with a key must name a certificate (OpenSSL
   names the one matching the key, or none), and goes through `with_key`.
 - New `Pkcs12Protection` reads the file's ASN.1 and refuses a file without `macData`, or with a
@@ -110,6 +110,43 @@ in the message. If it does, file it upstream as well, and keep Ruby's wording ot
 **Done when:** the M2 and L11 tests from the findings pass, the inspect audit's list is in the pull
 request with a test per class, and a failed fetch logged with sensitive logging off contains no secret
 name.
+
+**Status (2026-12-22): done, not yet committed.** As built:
+- **Inspect audit.** Every cache and credential was built with planted secrets (a token, the identity
+  header, another environment variable, a secret's name and value), used once so its token and value
+  were cached, then searched with `inspect` and `to_s`, ignoring case. These leaked, and now show only
+  the class name (`AzureTokenCache` also shows how many scopes it holds):
+
+  | Class | Leaked | Fixed in |
+  |---|---|---|
+  | `ManagedIdentityCredential` | token, `IDENTITY_HEADER`, the whole `ENV` | its own `inspect`; keeps only its two variables, read once |
+  | `AzureTokenCache` | tokens | its own `inspect` |
+  | `AzureCliCredential` | token | its own `inspect` |
+  | `AzureKeyVaultSecretCache` | through its credential, plus names | `RemoteSecretCache#inspect` |
+  | `GoogleSecretManagerSecretCache` | names (its credential is the caller's) | `RemoteSecretCache#inspect` |
+  | Any `ProtectedCacheBase` (`ProtectedCache`, a remote cache's store, the resolver's store) | names | `ProtectedCacheBase#inspect` |
+  | `JsonSecretsFileReadOnlyCache`, `FilePerSecretCache` | names, once loaded | their own `inspect` |
+
+  Already sound: `HttpsReader`, `AwsSecretsManagerSecretCache` (the SDK's credentials hide the secret
+  key), `HashiCorpVaultSecretCache` (`StaticVaultToken` redacts), `KeyRing`, `ProtectedConfiguration`,
+  `ResolvingProtectedCacheCollection` and `ProtectedCacheValueProvider` (once what they wrap redacts).
+  `FlatConfiguration` shows the configuration document it was given, as a Hash would; left as it is.
+  The shared assertion is `assert_inspect_hides(object, *secrets)` in `test/support/helper.rb`.
+- **L11.** `SecretJsonBody.read` wipes the body whatever failed, including a body refused for its
+  length. `HashiCorpVaultSecretCache#read` also wipes `response.body` in an `ensure`.
+- **L12.** New `Cache::LoggedNames`. With sensitive logging off, a fetch's error says "a secret"
+  instead of the name. The store's own error text has the name replaced with `[name withheld]`. The
+  `HttpsReader` failure leaves the path out. Covered: refusals and answers for another secret
+  (Key Vault, Secret Manager, Secrets Manager), Vault's refusal, Secret Manager's CRC32C error, and
+  `HttpsReader`'s transport failure. With sensitive logging on, messages are as before. Withholding
+  replaces the name wherever it appears, ignoring case, so a short name can also blank an ordinary
+  word in the store's text ("permission [name withheld]"). That errs toward hiding.
+  Not changed:
+  - The identity endpoint's error body (capped at 512 bytes; it holds no secret name).
+  - `SecretJsonBody`'s duplicate-property message (a key inside the payload, not the secret's name).
+  - The JSON file cache's "names a secret '../item'" (a name the file holds that can't be a secret's).
+  - Errors from the AWS SDK itself.
+- **L13.** `TypeError` added to the managed identity parser's rescue.
 
 ---
 
@@ -257,7 +294,8 @@ All five recommendations were adopted on 2026-12-22.
 
 File these against hkdfguard-dotnet and hkdfguard-python once each Ruby fix lands, since the behaviour is
 shared: M4 (redirect host check), L19 (DN folding), L5 (unknown configuration keys), and L12 (names in
-messages) if .NET logs them. Also check whether M1's protection check applies to .NET's
+messages): .NET does log them, since `OperationFailed` takes the exception and its caches put the name
+in the message (for example `AzureKeyVaultSecretCache.cs:132`). Also check whether M1's protection check applies to .NET's
 `X509CertificateLoader.LoadPkcs12`, which pairs the key with its certificate but may still accept an
 unprotected file.
 

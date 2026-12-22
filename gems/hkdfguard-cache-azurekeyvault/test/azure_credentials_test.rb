@@ -46,6 +46,9 @@ class AzureCredentialsTest < Minitest::Test
     credential.token("https://management.azure.com/.default")
 
     assert_equal 3, cli_calls.size
+    assert_inspect_hides credential, "cli-token"
+    assert_inspect_hides credential.instance_variable_get(:@tokens), "cli-token"
+    assert_equal "#<HkdfGuard::Cache::AzureTokenCache 2 scopes>", credential.instance_variable_get(:@tokens).inspect
   end
 
   def test_the_cli_passes_the_tenant_and_reads_the_older_expiry
@@ -121,6 +124,20 @@ class AzureCredentialsTest < Minitest::Test
     assert_equal "secret-header", request["x-identity-header"]
   end
 
+  def test_managed_identity_keeps_only_its_two_variables_and_shows_none
+    fake = server.on("GET", "/msi/token") { token_answer }
+    env = { "IDENTITY_ENDPOINT" => "#{fake.address}/msi/token", "IDENTITY_HEADER" => "secret-header",
+            "DATABASE_PASSWORD" => "hunter2" }
+    credential = C::ManagedIdentityCredential.new(env: env, clock: @clock)
+    env["IDENTITY_HEADER"] = "changed"
+    credential.token(SCOPE)
+
+    assert_equal "secret-header", fake.received.first["x-identity-header"]
+    refute_includes credential.instance_variables, :@env
+    assert_inspect_hides credential, "mi-token", "secret-header", "hunter2"
+    assert_equal "#<HkdfGuard::Cache::ManagedIdentityCredential>", credential.to_s
+  end
+
   def test_managed_identity_from_imds_and_refreshed
     fake = server.on("GET", "/metadata/identity/oauth2/token") { token_answer("t#{fake.received.size}") }
     credential = C::ManagedIdentityCredential.new(env: { "IDENTITY_ENDPOINT" => "only half" }, clock: @clock,
@@ -137,7 +154,7 @@ class AzureCredentialsTest < Minitest::Test
   def test_managed_identity_failures_are_credential_errors
     fake = server.on("GET", "/refused") { [400, {}, '{"error":"invalid_request","error_description":"No identity."}'] }
     fake.on("GET", "/no-token") { [200, {}, '{"expires_on":"1"}'] }.on("GET", "/bad") { [200, {}, "<html>"] }
-    fake.on("GET", "/no-expiry") { [200, {}, '{"access_token":"t"}'] }
+    fake.on("GET", "/no-expiry") { [200, {}, '{"access_token":"t"}'] }.on("GET", "/array") { [200, {}, "[1]"] }
     credential = ->(path) { C::ManagedIdentityCredential.new(env: {}, imds_endpoint: "#{fake.address}#{path}") }
 
     error = assert_raises(C::AzureCredentialError) { credential.call("/refused").token(SCOPE) }
@@ -146,7 +163,7 @@ class AzureCredentialsTest < Minitest::Test
                  '"error_description":"No identity."}', error.message
     assert_equal "The managed identity endpoint gave no access token.",
                  assert_raises(C::AzureCredentialError) { credential.call("/no-token").token(SCOPE) }.message
-    %w[/bad /no-expiry].each do |path|
+    %w[/bad /no-expiry /array].each do |path|
       assert_equal "The managed identity endpoint's answer isn't an access token.",
                    assert_raises(C::AzureCredentialError) { credential.call(path).token(SCOPE) }.message
     end

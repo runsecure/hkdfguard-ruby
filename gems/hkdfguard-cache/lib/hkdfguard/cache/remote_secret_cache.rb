@@ -123,6 +123,11 @@ module HkdfGuard
       # How many missing names are remembered now, for tests.
       def remembered_miss_count = @store.remembered_miss_count
 
+      # The class alone. A subclass holds the store's credential (a token, or what gets one), and the
+      # cache holds secret names, which are logged only with sensitive logging on.
+      def inspect = "#<#{self.class.name}>"
+      alias to_s inspect
+
       protected
 
       # The key a name without one reads, for a store whose secrets are all sets of keys (HashiCorp

@@ -100,11 +100,17 @@ class AwsSecretsManagerSecretCacheTest < Minitest::Test
       cache = answer(cache(), answered.merge("SecretString" => "not-items-value"), { "Name" => "item",
                                                                                      "SecretString" => "v" })
 
-      error = assert_raises(HkdfGuard::CryptographicError) { cache.decrypt("item") }
+      error = HkdfGuardTest.with_sensitive_logging(HkdfGuard::Diagnostics::Telemetry::CACHE) do
+        assert_raises(HkdfGuard::CryptographicError) { cache.decrypt("item") }
+      end
 
       assert_equal "Secrets Manager answered a request for secret 'item' with '#{answered['Name']}'.", error.message
       assert_equal "v", cache.decrypt("item")
     end
+    cache = answer(cache(), { "Name" => "other", "SecretString" => "x" })
+
+    assert_equal "Secrets Manager answered a request for a secret with another secret's name.",
+                 assert_raises(HkdfGuard::CryptographicError) { cache.decrypt("item") }.message
   end
 
   def test_names_secrets_manager_cant_hold_are_missing_without_a_call

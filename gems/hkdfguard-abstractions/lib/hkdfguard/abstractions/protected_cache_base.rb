@@ -72,6 +72,10 @@ module HkdfGuard
         entry && AeadValue.max_plaintext_length(entry.value.bytesize)
       end
 
+      # The class alone: entries are keyed by name, which is logged only with sensitive logging on.
+      def inspect = "#<#{self.class.name}>"
+      alias to_s inspect
+
       protected
 
       attr_reader :key_ring

@@ -57,6 +57,15 @@ class AzureKeyVaultSecretCacheTest < Minitest::Test
     assert_equal [SCOPE], @credential.scopes
   end
 
+  def test_inspect_shows_no_token_or_secret_name
+    secret("Db-Password", "s3cret")
+    cache = cache()
+    cache.decrypt("Db-Password")
+
+    assert_inspect_hides cache, "token-1", "Db-Password", "s3cret"
+    assert_equal "#<HkdfGuard::Cache::AzureKeyVaultSecretCache>", cache.inspect
+  end
+
   def test_names_ignore_case_as_key_vault_does
     secret("db-password", "s3cret", id_name: "DB-Password")
     cache = cache()
@@ -115,6 +124,11 @@ class AzureKeyVaultSecretCacheTest < Minitest::Test
 
       error = assert_raises(HkdfGuard::CryptographicError, label) { cache.decrypt("Item") }
 
+      assert_equal "Key Vault answered a request for a secret with another secret's name.", error.message
+      error = HkdfGuardTest.with_sensitive_logging(HkdfGuard::Diagnostics::Telemetry::CACHE) do
+        assert_raises(HkdfGuard::CryptographicError, label) { cache.decrypt("Item") }
+      end
+
       assert_match(/\AKey Vault answered a request for secret 'Item' with '(Other)?'\.\z/, error.message)
     end
     secret("Item", "v")
@@ -136,20 +150,27 @@ class AzureKeyVaultSecretCacheTest < Minitest::Test
   def test_refusals_carry_key_vaults_status_and_code_and_are_retried_on_the_next_lookup
     logger = HkdfGuardTest::RecordingLogger.new
     @server.on("GET", "/secrets/Locked") do
-      [403, JSON_TYPE, '{"error":{"code":"Forbidden","message":"Caller is not authorized."}}']
+      [403, JSON_TYPE, '{"error":{"code":"Forbidden","message":"Caller can not read secret locked."}}']
     end
     cache = cache(logger: logger)
 
     error = assert_raises(C::RemoteSecretStoreError) { cache.decrypt("Locked") }
 
-    assert_equal "Key Vault refused secret 'Locked': 403 Forbidden (Forbidden: Caller is not authorized.).",
-                 error.message
+    assert_equal "Key Vault refused a secret: 403 Forbidden (Forbidden: Caller can not read secret " \
+                 "[name withheld].).", error.message
     assert_equal [403, "Forbidden"], [error.status_code, error.error_code]
     assert_includes logger.event_ids, 2
+    refute_match(/locked/i, logger.entries.join("\n"))
+    error = HkdfGuardTest.with_sensitive_logging(HkdfGuard::Diagnostics::Telemetry::CACHE) do
+      assert_raises(C::RemoteSecretStoreError) { cache.decrypt("Locked") }
+    end
+
+    assert_equal "Key Vault refused secret 'Locked': 403 Forbidden (Forbidden: Caller can not read secret locked.).",
+                 error.message
     secret("Locked", "open")
 
     assert_equal "open", cache.decrypt("Locked")
-    assert_equal 2, requests.size
+    assert_equal 3, requests.size
   end
 
   def test_transient_failures_are_retried
@@ -182,7 +203,7 @@ class AzureKeyVaultSecretCacheTest < Minitest::Test
 
     error = assert_raises(C::RemoteSecretStoreError) { cache(retries: 0).decrypt("X") }
 
-    assert_match %r{\AGET https://127\.0\.0\.1/secrets/X failed: }, error.message
+    assert_match %r{\AGET https://127\.0\.0\.1 failed: }, error.message
     assert_nil error.status_code
   end
 

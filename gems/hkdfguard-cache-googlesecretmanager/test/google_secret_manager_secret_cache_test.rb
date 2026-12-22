@@ -119,10 +119,14 @@ class GoogleSecretManagerSecretCacheTest < Minitest::Test
      7].each do |name|
       answer("item", { "name" => name, "payload" => { "data" => "dg==" } }.compact)
 
-      error = assert_raises(HkdfGuard::CryptographicError, name.inspect) { cache.decrypt("item") }
+      error = HkdfGuardTest.with_sensitive_logging(HkdfGuard::Diagnostics::Telemetry::CACHE) do
+        assert_raises(HkdfGuard::CryptographicError, name.inspect) { cache.decrypt("item") }
+      end
 
       assert_equal "Secret Manager answered a request for secret 'item' with '#{name}'.", error.message
     end
+    assert_equal "Secret Manager answered a request for a secret with another secret's name.",
+                 assert_raises(HkdfGuard::CryptographicError) { cache.decrypt("item") }.message
     version("item", "v")
 
     assert_equal "v", cache.decrypt("item")
@@ -133,7 +137,7 @@ class GoogleSecretManagerSecretCacheTest < Minitest::Test
 
     error = assert_raises(HkdfGuard::CryptographicError) { cache.decrypt("item") }
 
-    assert_equal "The payload of secret 'item' doesn't match its CRC32C: it was corrupted in transit.", error.message
+    assert_equal "The payload of a secret doesn't match its CRC32C: it was corrupted in transit.", error.message
   end
 
   def test_a_body_that_isnt_a_secret_version_is_refused
@@ -150,15 +154,24 @@ class GoogleSecretManagerSecretCacheTest < Minitest::Test
 
   def test_refusals_carry_secret_managers_status_and_are_retried_on_the_next_lookup
     logger = HkdfGuardTest::RecordingLogger.new
-    answer("locked", '{"error":{"code":403,"message":"Permission denied.","status":"PERMISSION_DENIED"}}', status: 403)
+    denied = "Permission 'secretmanager.versions.access' denied for resource " \
+             "'projects/my-project/secrets/locked/versions/latest'."
+    answer("locked", JSON.generate("error" => { "code" => 403, "message" => denied, "status" => "PERMISSION_DENIED" }),
+           status: 403)
     cache = cache(logger: logger)
 
     error = assert_raises(C::RemoteSecretStoreError) { cache.decrypt("locked") }
 
-    assert_equal "Secret Manager refused secret 'locked': 403 Forbidden (PERMISSION_DENIED: Permission denied.).",
+    assert_equal "Secret Manager refused a secret: 403 Forbidden (PERMISSION_DENIED: #{denied.sub('locked', C::LoggedNames::WITHHELD)}).",
                  error.message
     assert_equal [403, "PERMISSION_DENIED"], [error.status_code, error.error_code]
     assert_includes logger.event_ids, 2
+    refute_match(/locked/, logger.entries.join("\n"))
+    error = HkdfGuardTest.with_sensitive_logging(HkdfGuard::Diagnostics::Telemetry::CACHE) do
+      assert_raises(C::RemoteSecretStoreError) { cache.decrypt("locked") }
+    end
+
+    assert_equal "Secret Manager refused secret 'locked': 403 Forbidden (PERMISSION_DENIED: #{denied}).", error.message
     version("locked", "open")
 
     assert_equal "open", cache.decrypt("locked")
@@ -202,8 +215,7 @@ class GoogleSecretManagerSecretCacheTest < Minitest::Test
 
     error = assert_raises(C::RemoteSecretStoreError) { cache(retries: 0).decrypt("x") }
 
-    assert_match %r{\AGET https://127\.0\.0\.1/v1/projects/my-project/secrets/x/versions/latest:access failed: },
-                 error.message
+    assert_match %r{\AGET https://127\.0\.0\.1 failed: }, error.message
   end
 
   def test_constructor_refusals_and_defaults

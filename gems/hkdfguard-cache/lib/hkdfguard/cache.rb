@@ -12,6 +12,7 @@ module HkdfGuard
   end
 end
 
+require_relative "cache/logged_names"
 require_relative "cache/protected_cache"
 require_relative "cache/protected_cache_collection"
 require_relative "cache/loaded_secrets"

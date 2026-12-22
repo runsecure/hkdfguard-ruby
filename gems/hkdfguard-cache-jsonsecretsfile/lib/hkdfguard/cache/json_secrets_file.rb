@@ -87,6 +87,11 @@ module HkdfGuard
         @values = nil
       end
 
+      # The class alone: the cached values are keyed by secret name, which is logged only with
+      # sensitive logging on.
+      def inspect = "#<#{self.class.name}>"
+      alias to_s inspect
+
       private
 
       # name's value, loading the file on the first lookup; nil when name couldn't be a secret's

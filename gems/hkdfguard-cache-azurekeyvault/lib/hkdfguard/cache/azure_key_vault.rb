@@ -80,7 +80,7 @@ module HkdfGuard
         case response.status
         when 200 then check_name(SecretJsonBody.capture(response.body, sink, "value"), name)
         when 404 then nil
-        else raise RemoteSecretStoreError.refusal("Key Vault", "secret '#{name}'", response)
+        else raise RemoteSecretStoreError.refusal("Key Vault", LoggedNames.secret(name), response, name: name)
         end
       ensure
         ArrayUtility.zero_memory(response.body) if response
@@ -102,7 +102,7 @@ module HkdfGuard
         answered = id.is_a?(String) ? id[%r{\Ahttps://[^/]+/secrets/([^/?#]+)}, 1] : nil
         return if answered&.casecmp?(name)
 
-        raise CryptographicError, "Key Vault answered a request for secret '#{name}' with '#{answered}'."
+        raise CryptographicError, LoggedNames.mismatch("Key Vault", name, answered)
       end
     end
   end

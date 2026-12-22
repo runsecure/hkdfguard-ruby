@@ -84,6 +84,11 @@ module HkdfGuard
         @lock = Mutex.new
       end
 
+      # The class alone: the cached values are keyed by secret name, which is logged only with
+      # sensitive logging on.
+      def inspect = "#<#{self.class.name}>"
+      alias to_s inspect
+
       private
 
       # The kept value for name, loading it from its file on a miss; nil when name can't be a file

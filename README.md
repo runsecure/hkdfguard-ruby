@@ -198,6 +198,9 @@ By design, besides the above:
   itself, since OpenSSL can't use the key either holds: give it a `store_reader`, or export the
   certificate to a PKCS#12 file. A Linux provider key is read from a TSS2 key file or a `pkcs11:` URI,
   not a `handle:`.
+- A remote cache's error names the secret only with sensitive logging on (`Telemetry::CACHE`); otherwise
+  it says "a secret", and the name is withheld from the store's own message, since a failed fetch is
+  logged. .NET's messages always name it.
 - A store's `Subject` matches ignoring the case of ASCII letters only, where .NET ignores case for
   every letter: `CN=apı.example.com` (dotless ı) doesn't match `CN=api.example.com` here.
 - A PKCS#12 file holding a private key must have a MAC and keep the key encrypted, and the key must be

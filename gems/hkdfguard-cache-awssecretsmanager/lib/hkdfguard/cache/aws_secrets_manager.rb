@@ -70,7 +70,7 @@ module HkdfGuard
         # once it returns. Names are exact in Secrets Manager, and this cache asks by name.
         return if response.name == name
 
-        raise CryptographicError, "Secrets Manager answered a request for secret '#{name}' with '#{response.name}'."
+        raise CryptographicError, LoggedNames.mismatch("Secrets Manager", name, response.name)
       rescue Aws::SecretsManager::Errors::ResourceNotFoundException
         nil
       end

@@ -59,6 +59,7 @@ class ProtectedCacheBaseTest < Minitest::Test
 
     assert_equal "s3cret", buffer.read
     assert_equal 8, @cache.max_decrypted_length("NaMe")
+    assert_inspect_hides @cache, "name"
   ensure
     buffer&.close
   end

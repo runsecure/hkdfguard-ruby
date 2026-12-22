@@ -85,8 +85,13 @@ class HttpsReaderTest < Minitest::Test
 
     error = assert_raises(StoreError) { reader(server, timeout: 1).get("/slow?q=secret", {}, read_limit: 10) }
 
-    assert_match(%r{\AGET https://127\.0\.0\.1/slow failed: the body took more than 1 seconds}, error.message)
+    assert_match(%r{\AGET https://127\.0\.0\.1 failed: the body took more than 1 seconds}, error.message)
     assert_nil error.status_code
+    error = HkdfGuardTest.with_sensitive_logging(HkdfGuard::Diagnostics::Telemetry::CACHE) do
+      assert_raises(StoreError) { reader(server, timeout: 1).get("/slow?q=secret", {}, read_limit: 10) }
+    end
+
+    assert_match(%r{\AGET https://127\.0\.0\.1/slow failed: }, error.message)
   end
 
   def test_an_untrusted_server_or_no_server_is_a_failure

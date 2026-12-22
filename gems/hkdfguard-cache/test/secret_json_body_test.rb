@@ -129,6 +129,14 @@ class SecretJsonBodyTest < Minitest::Test
     assert_equal "The response body is 1048576 bytes or more.", error.message
   end
 
+  def test_a_body_refused_for_its_length_is_wiped
+    body = %({"value":"#{'s' * Body::MAX_BODY_LENGTH}"})
+    @cache.on_fetch = ->(_, sink) { Body.capture(body, sink, "value", nil) }
+
+    assert_raises(HkdfGuard::InvalidDataError) { @cache.decrypt("item") }
+    assert_equal "\0" * body.bytesize, body.b
+  end
+
   def test_a_nested_value_is_handed_over_and_only_it_is_blanked
     body = '{"value":"top","data":{"value":"middle","data":{"other":1,"value":"s3cret"},"metadata":{"value":"m"}}}'
     redacted, cached = capture(body, object_path: %w[data data])

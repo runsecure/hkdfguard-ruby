@@ -21,11 +21,12 @@ module HkdfGuard
 
       # The error for a refusal: store (as "Key Vault") refused what (as "secret 'x'"), with the
       # status, and the code and message of the {"error": {...}} object the body holds, if any. Google
-      # names the error by "status" and Azure by "code".
-      def self.refusal(store, what, response)
+      # names the error by "status" and Azure by "code". name, when given, is withheld from the
+      # store's message unless sensitive logging is on (see LoggedNames).
+      def self.refusal(store, what, response, name: nil)
         error = error_object(response.body)
         code = (error["status"] || error["code"])&.to_s
-        detail = [code, error["message"]].compact.join(": ")
+        detail = LoggedNames.withhold([code, error["message"]].compact.join(": "), name)
         message = "#{store} refused #{what}: #{response.status} #{response.reason}".rstrip
         new(detail.empty? ? "#{message}." : "#{message} (#{detail}).", status_code: response.status, error_code: code)
       end
@@ -138,7 +139,9 @@ module HkdfGuard
         request["user-agent"] = @user_agent if @user_agent
         connection.start { |http| http.request(request) { |response| return read(response, read_limit) } }
       rescue *FAILURES => e
-        raise RemoteSecretStoreError, "GET https://#{@base.host}#{path.split('?', 2).first} failed: #{e.message}"
+        # The path holds the secret's name, so it is left out unless sensitive logging is on.
+        shown = LoggedNames.shown? ? path.split("?", 2).first : ""
+        raise RemoteSecretStoreError, "GET https://#{@base.host}#{shown} failed: #{e.message}"
       end
 
       def parse(base)

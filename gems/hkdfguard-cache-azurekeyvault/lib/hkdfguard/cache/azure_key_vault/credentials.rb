@@ -25,6 +25,10 @@ module HkdfGuard
         @lock = Mutex.new
       end
 
+      # The class and how many scopes have a token, never the tokens.
+      def inspect = "#<#{self.class.name} #{@tokens.size} scopes>"
+      alias to_s inspect
+
       # The token for scope, from the cache or from the block, which returns [token, expires_at]
       # (expires_at a Time). Raises ArgumentError for a scope that isn't "https://host[/path]/.default".
       def fetch(scope)
@@ -71,6 +75,10 @@ module HkdfGuard
 
       # A bearer token for scope. Raises AzureCredentialError when the CLI can't give one.
       def token(scope) = @tokens.fetch(scope) { request(scope) }
+
+      # The class alone, never a token.
+      def inspect = "#<#{self.class.name}>"
+      alias to_s inspect
 
       private
 
@@ -126,11 +134,13 @@ module HkdfGuard
       DEFAULT_TIMEOUT = 10
 
       # client_id: of a user-assigned identity; the system-assigned identity unless given. env: where
-      # to find IDENTITY_ENDPOINT and IDENTITY_HEADER (ENV unless given). imds_endpoint: IMDS's token
-      # address. timeout: seconds each step of a request may take. clock: as AzureTokenCache's.
+      # to find IDENTITY_ENDPOINT and IDENTITY_HEADER (ENV unless given), read once, here: only those two
+      # are kept. imds_endpoint: IMDS's token address. timeout: seconds each step of a request may take.
+      # clock: as AzureTokenCache's.
       def initialize(client_id: nil, env: ENV, imds_endpoint: IMDS_ENDPOINT, timeout: DEFAULT_TIMEOUT, clock: nil)
         @client_id = client_id
-        @env = env
+        @identity_endpoint = env["IDENTITY_ENDPOINT"]&.dup&.freeze
+        @identity_header = env["IDENTITY_HEADER"]&.dup&.freeze
         @imds_endpoint = imds_endpoint
         @timeout = timeout
         @tokens = AzureTokenCache.new(clock)
@@ -138,6 +148,10 @@ module HkdfGuard
 
       # A bearer token for scope. Raises AzureCredentialError when the endpoint can't give one.
       def token(scope) = @tokens.fetch(scope) { request(scope.delete_suffix("/.default")) }
+
+      # The class alone: never a token or the identity header.
+      def inspect = "#<#{self.class.name}>"
+      alias to_s inspect
 
       private
 
@@ -152,9 +166,9 @@ module HkdfGuard
 
       # App Service's endpoint when its variables are set, else IMDS.
       def endpoint_for
-        endpoint = @env["IDENTITY_ENDPOINT"]
-        header = @env["IDENTITY_HEADER"]
-        return [endpoint, "2019-08-01", { "X-IDENTITY-HEADER" => header }] if endpoint && header
+        if @identity_endpoint && @identity_header
+          return [@identity_endpoint, "2019-08-01", { "X-IDENTITY-HEADER" => @identity_header }]
+        end
 
         [@imds_endpoint, "2018-02-01", { "Metadata" => "true" }]
       end
@@ -180,7 +194,7 @@ module HkdfGuard
         raise AzureCredentialError, "The managed identity endpoint gave no access token." unless token.is_a?(String)
 
         [token, Time.at(Integer(answer["expires_on"].to_s, 10))]
-      rescue JSON::ParserError, ArgumentError, NoMethodError
+      rescue JSON::ParserError, ArgumentError, TypeError, NoMethodError
         raise AzureCredentialError, "The managed identity endpoint's answer isn't an access token."
       end
     end

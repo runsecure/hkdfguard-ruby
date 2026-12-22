@@ -49,7 +49,7 @@ other operating systems).
 | ID | Severity | Area | Summary | Done |
 |---|---|---|---|---|
 | M1 | Medium | Certificates | PKCS#12 loading doesn't match key to certificate or require protection | ☑ |
-| M2 | Medium | Azure cache | Tokens and `ENV` exposed through `inspect` | ☐ |
+| M2 | Medium | Azure cache | Tokens and `ENV` exposed through `inspect` | ☑ |
 | M3 | Medium | Release | `push_gems.rb` accepts "already pushed" without comparing content | ☐ |
 | M4 | Medium | Vault client | Followed redirect sends the token to any HTTPS host | ☐ |
 | M5 | Medium | Linux loader | Executable's `DT_RPATH` is not checked | ☐ |
@@ -63,9 +63,9 @@ other operating systems).
 | L8 | Low | TrustedFile | POSIX ACLs not read on Linux | ☐ |
 | L9 | Low | TrustedFile | A reader's exclusive lock blocks reads | ☐ |
 | L10 | Low | TrustedFile | Windows reader leaves unwiped copies | ☐ |
-| L11 | Low | Vault cache | Oversized response body not wiped | ☐ |
-| L12 | Low | Caches | Secret names in logged error messages | ☐ |
-| L13 | Low | Azure cache | Non-object token response raises `TypeError` | ☐ |
+| L11 | Low | Vault cache | Oversized response body not wiped | ☑ |
+| L12 | Low | Caches | Secret names in logged error messages | ☑ |
+| L13 | Low | Azure cache | Non-object token response raises `TypeError` | ☑ |
 | L14 | Low | Vault client | Security switches read by truthiness | ☐ |
 | L15 | Low | Vault client | `request_timeout` not enforced on response headers | ☐ |
 | L16 | Low | Vault client | Empty path parameter accepted | ☐ |

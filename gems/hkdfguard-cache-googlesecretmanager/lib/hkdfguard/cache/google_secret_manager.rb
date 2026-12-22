@@ -88,7 +88,7 @@ module HkdfGuard
         case response.status
         when 200 then accept(response.body, name, sink)
         when 404 then nil
-        else raise RemoteSecretStoreError.refusal("Secret Manager", "secret '#{name}'", response)
+        else raise RemoteSecretStoreError.refusal("Secret Manager", LoggedNames.secret(name), response, name: name)
         end
       ensure
         ArrayUtility.zero_memory(response.body) if response
@@ -123,7 +123,7 @@ module HkdfGuard
       def check_name(version, name)
         return if version.is_a?(String) && version[VERSION_NAME, 1] == name
 
-        raise CryptographicError, "Secret Manager answered a request for secret '#{name}' with '#{version}'."
+        raise CryptographicError, LoggedNames.mismatch("Secret Manager", name, version)
       end
 
       def decode(encoded)
@@ -141,7 +141,7 @@ module HkdfGuard
         return if expected == Crc32c.checksum(payload)
 
         raise CryptographicError,
-              "The payload of secret '#{name}' doesn't match its CRC32C: it was corrupted in transit."
+              "The payload of #{LoggedNames.secret(name)} doesn't match its CRC32C: it was corrupted in transit."
       end
     end
   end

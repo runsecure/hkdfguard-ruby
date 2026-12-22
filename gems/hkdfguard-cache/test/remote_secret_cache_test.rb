@@ -17,6 +17,20 @@ class RemoteSecretCacheTest < Minitest::Test
     assert_equal "value", cache.decrypt("item")
     assert_equal "value".b, cache.decrypt_bytes("item").read
     assert_equal ["item"], cache.fetches
+    assert_inspect_hides cache, "item"
+  end
+
+  def test_a_message_names_a_secret_only_with_sensitive_logging_on
+    names = C::LoggedNames
+
+    assert_equal ["a secret", "x [name withheld] y [name withheld]", "Name", "Name"],
+                 [names.secret("Db"), names.withhold("x db y DB", "Db"), names.withhold("Name", nil),
+                  names.withhold("Name", "")]
+    assert_equal "S answered a request for a secret with another secret's name.", names.mismatch("S", "Db", "Other")
+    HkdfGuardTest.with_sensitive_logging(HkdfGuard::Diagnostics::Telemetry::CACHE) do
+      assert_equal ["secret 'Db'", "x db", "S answered a request for secret 'Db' with 'Other'."],
+                   [names.secret("Db"), names.withhold("x db", "Db"), names.mismatch("S", "Db", "Other")]
+    end
   end
 
   def test_ignore_ascii_case_spellings_share_one_entry_and_one_fetch

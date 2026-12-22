@@ -75,7 +75,8 @@ module HkdfGuard
         json.force_encoding(Encoding::BINARY)
         parse(json, object_path, target)
       ensure
-        ArrayUtility.zero_memory(json)
+        # A body refused before it was read (one too long) is wiped too.
+        ArrayUtility.zero_memory(json || (body if body.is_a?(String)))
         json.force_encoding(encoding) if encoding
       end
       private_class_method :read

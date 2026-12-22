@@ -43,3 +43,15 @@ module HkdfGuardTest
     [text].pack("H*")
   end
 end
+
+module Minitest
+  module Assertions
+    # object's inspect and to_s show none of secrets (Strings, compared ignoring case), so an object
+    # holding a token, a password or a secret's name can be logged or shown in a console.
+    def assert_inspect_hides(object, *secrets)
+      shown = "#{object.inspect}\n#{object}".downcase
+
+      secrets.each { |secret| refute_includes shown, secret.downcase, "#{object.class}#inspect shows a secret" }
+    end
+  end
+end
