@@ -44,9 +44,11 @@ The name is bound into the protected value: a value stored under another name fa
 is also what `File.PasswordSecretName` says. Each source has its own naming rule:
 
 - `ProtectedConfiguration`: any configuration key, such as `TLS_PFX_PASSWORD` in `ENV` or
-  `Certificate:Password` in YAML. Names differing only in ASCII case are the same.
+  `Certificate:Password` in YAML. The binding ignores ASCII case; finding the key is up to the
+  source (`ENV` is case-sensitive).
 - `JsonSecretsFileReadOnlyCache` and `FilePerSecretCache`: 1 to 255 ASCII letters, digits, `-`, `_`
-  and `.`, not starting or ending with `.`. Any other name reads as missing.
+  and `.`, not starting or ending with `.`, and not a Windows device name such as `CON`. Any other
+  name reads as missing.
 - `NativeSecretSource`: 1 to 64 lowercase ASCII letters, digits, `.`, `_` and `-`. Uppercase is
   refused with `ArgumentError`, not folded, because the library binds the exact name.
 
@@ -204,9 +206,9 @@ unwraps the password again, so a password protected again is picked up at the ne
 the mapping reads as missing. Lookups ignore ASCII case, so a `PasswordSecretName` of
 `TLS-PFX-Password` still finds `tls-pfx-password`.
 
-On macOS and Windows there is no `hkdfguard protect`. The native library's message suggests the
-keychain or the certificate store, but the Ruby port can't read either without a `store_reader:` of
-your own (see [Open a certificate](use-certificate-options.md)); use one of the sources in section 3.
+On macOS and Windows there is no `hkdfguard protect`: use one of the sources in section 3. The Ruby
+port doesn't read the keychain or the certificate store without a `store_reader:` of your own (see
+[Open a certificate](use-certificate-options.md)).
 
 ## What the loader does with the password
 

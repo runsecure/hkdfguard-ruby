@@ -108,8 +108,9 @@ class NativeSecretSourceTest < Minitest::Test
     assert_equal Source.no_secrets_message(true), error.message
     assert_match(/old/, error.message)
     error = assert_raises(HkdfGuard::PlatformNotSupportedError) { source(platform: :mac_os) }
-    assert_equal "Protected-secret files are Linux only. On macOS, load the certificate from the keychain; on " \
-                 "Windows, from the certificate store. Neither needs a password.", error.message
+    assert_equal "Protected-secret files are Linux only. On macOS and Windows, keep the key's password as a " \
+                 "protected value (in ProtectedConfiguration or a secrets file), or read the keychain or " \
+                 "certificate store through CertificateOptionsLoader's store_reader.", error.message
   end
 
   def test_the_public_constructor_uses_the_installed_library

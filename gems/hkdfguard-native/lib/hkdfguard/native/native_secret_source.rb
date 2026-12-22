@@ -36,8 +36,9 @@ module HkdfGuard
           "The installed native HkdfGuard library does not support protected secrets: it is older than 0.9.4, " \
             "or broken. Install hkdfguard 0.9.4 or later."
         else
-          "Protected-secret files are Linux only. On macOS, load the certificate from the keychain; on Windows, " \
-            "from the certificate store. Neither needs a password."
+          "Protected-secret files are Linux only. On macOS and Windows, keep the key's password as a protected " \
+            "value (in ProtectedConfiguration or a secrets file), or read the keychain or certificate store " \
+            "through CertificateOptionsLoader's store_reader."
         end
       end
 
