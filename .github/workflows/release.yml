@@ -6,9 +6,10 @@
 #                   .github/release-signers, naming itself and the commit being built, and equal
 #                   to v<VERSION>.
 #   ci              ci.yml, the same tests every push runs.
-#   build           builds every gem reproducibly (SOURCE_DATE_EPOCH is the tagged commit's time),
-#                   uploads them, and only then checks them (scripts/check_gems.rb). Without
-#                   Bundler: nothing but the gemspecs and RubyGems runs here.
+#   build           builds every gem reproducibly (SOURCE_DATE_EPOCH is the tagged commit's time,
+#                   the Ruby is .ruby-version's), uploads them, and only then checks them
+#                   (scripts/check_gems.rb), and checks no version is already on RubyGems.org as
+#                   other bytes. Without Bundler: nothing but the gemspecs and RubyGems runs here.
 #   github-release  in the "github-release" environment: attests build provenance for every gem
 #                   (Sigstore, keyless, naming this repository, workflow and tag), and creates the
 #                   GitHub Release with the gems and their SHA-256 sums.
@@ -135,13 +136,20 @@ jobs:
   build:
     needs: [version, ci]
     runs-on: ubuntu-latest
+    outputs:
+      toolchain: ${{ steps.toolchain.outputs.toolchain }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
-          ruby-version: "3.4"
+          ruby-version: .ruby-version
+
+      # The Ruby and RubyGems a rebuild needs to reproduce these bytes, for the release notes.
+      - name: Record the toolchain
+        id: toolchain
+        run: echo "toolchain=Ruby $(ruby -e 'print RUBY_VERSION'), RubyGems $(gem --version)" >> "$GITHUB_OUTPUT"
 
       - name: Build every gem
         env:
@@ -160,6 +168,11 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: rake build:check
+
+      # A version can't be replaced on RubyGems.org. One already there as other bytes (a release
+      # re-run from another commit) stops here, before anything is attested or published.
+      - name: Check none is on RubyGems.org as other bytes
+        run: ruby scripts/push_gems.rb --check-published pkg
 
   github-release:
     name: GitHub Release with signed provenance
@@ -189,13 +202,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          TOOLCHAIN: ${{ needs.build.outputs.toolchain }}
         run: |
           set -euo pipefail
           (cd pkg && sha256sum -- *.gem > SHA256SUMS)
           extra=()
           if [ "$PRERELEASE" = "true" ]; then extra+=(--prerelease); fi
+          notes="Built with $TOOLCHAIN. To rebuild these bytes: check out $TAG, use that Ruby, and run rake build."
           gh release create "$TAG" pkg/*.gem pkg/SHA256SUMS --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "$TAG" --generate-notes "${extra[@]}"
+            --title "$TAG" --notes "$notes" --generate-notes "${extra[@]}"
 
   # After the GitHub Release, so a release that fails before it exists pushes nothing.
   rubygems:
@@ -211,7 +226,7 @@ jobs:
           persist-credentials: false
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
-          ruby-version: "3.4"
+          ruby-version: .ruby-version
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: gems
@@ -222,7 +237,7 @@ jobs:
         with:
           owner: ${{ vars.RUBYGEMS_OWNER_ID }}
 
-      # Each gem after its dependencies; a version already pushed (a re-run after a partial push) is
-      # skipped.
+      # Each gem after its dependencies; a version already pushed with the same bytes (a re-run after
+      # a partial push) is skipped, and one already there as other bytes fails the job.
       - name: Push the gems
         run: ruby scripts/push_gems.rb pkg

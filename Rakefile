@@ -16,7 +16,16 @@ def run_gem_tests(dir, coverage:)
   system(env, RbConfig.ruby, "-w", "-I", File.join(dir, "lib"), "-I", File.join(dir, "test"), "-e", script)
 end
 
+# The release scripts' tests (scripts/), in a process of their own.
+def run_script_tests
+  script = Dir[File.join(__dir__, "test", "scripts", "*_test.rb")].map { |file| "require #{file.dump}" }.join(";")
+  system(RbConfig.ruby, "-w", "-e", script)
+end
+
 namespace :test do
+  desc "Run the release scripts' tests"
+  task(:scripts) { abort("The release scripts' tests failed") unless run_script_tests }
+
   GEMS.each do |dir|
     name = File.basename(dir).delete_prefix("hkdfguard-")
     desc "Run the tests of #{File.basename(dir)}"
@@ -24,10 +33,11 @@ namespace :test do
   end
 end
 
-desc "Run every gem's tests"
+desc "Run every gem's tests, and the release scripts'"
 task :test do
-  failed = GEMS.reject { |dir| run_gem_tests(dir, coverage: false) }
-  abort("Failed: #{failed.map { |d| File.basename(d) }.join(', ')}") unless failed.empty?
+  failed = GEMS.reject { |dir| run_gem_tests(dir, coverage: false) }.map { |d| File.basename(d) }
+  failed << "scripts" unless run_script_tests
+  abort("Failed: #{failed.join(', ')}") unless failed.empty?
 end
 
 desc "Run every gem's tests, each measured for full line and branch coverage of its own code"
@@ -51,7 +61,7 @@ PKG = File.join(__dir__, "pkg")
 # time, so the same commit builds the same bytes.
 def source_date_epoch
   ENV.fetch("SOURCE_DATE_EPOCH") do
-    stamp = `git -C #{__dir__.dump} log -1 --format=%ct`.strip
+    stamp = IO.popen(["git", "-C", __dir__, "log", "-1", "--format=%ct"], &:read).strip
     stamp.empty? ? nil : stamp
   end
 end

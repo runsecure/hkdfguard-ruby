@@ -267,23 +267,28 @@ bundle exec rake build         # every gem into pkg/, reproducibly
 bundle exec rake build:check   # the checks a release runs: TAG=v0.9.4 also checks the version
 ```
 
-A gem's bytes depend only on the commit: every file is stamped with `SOURCE_DATE_EPOCH`, or the last
-commit's time. CI builds every gem twice and compares them.
+A gem's bytes depend only on the commit and the Ruby that builds it: every file is stamped with
+`SOURCE_DATE_EPOCH`, or the last commit's time, and holds the RubyGems version in its metadata. CI
+builds every gem on Linux and on macOS, each from its own checkout with `.ruby-version`'s Ruby, and
+compares them; each release's notes name the Ruby and RubyGems it was built with. A gem holds only the
+files git tracks, so build from a checkout, after `git add` for a new file.
 
 `.github/workflows/ci.yml` tests every push and pull request on Linux, macOS and Windows with Ruby 3.3
-and 3.4, runs RuboCop, and builds and checks the gems. `.github/workflows/release.yml` publishes every
-gem together when a version tag is pushed:
+and 3.4, tests the release scripts (`rake test:scripts`), runs RuboCop, and builds and checks the gems.
+`.github/workflows/release.yml` publishes every gem together when a version tag is pushed:
 
 1. The tag must be an annotated tag on `main`, signed (SSH) by a key in `main`'s
    `.github/release-signers`, naming itself and the tagged commit, and equal to `v` + `VERSION`.
 2. CI runs again, then the gems are built, uploaded and checked (`scripts/check_gems.rb`: one gem per
-   folder, one version, the license, sibling dependencies pinned exactly, files only under
-   `lib/hkdfguard/`, no file in two gems).
+   folder, one version, the license, MFA and RubyGems.org as the only push host, sibling dependencies
+   pinned exactly and every other one on its list with its range, no extension or executable, files
+   only under `lib/hkdfguard/` and exactly those the specification lists, no file in two gems). A
+   version already on RubyGems.org as other bytes stops the release here.
 3. In the `github-release` environment: build provenance is attested for every gem (Sigstore,
    keyless), and a GitHub Release is created with the gems and their SHA-256 sums.
 4. In the `rubygems` environment: the same gems are pushed to RubyGems.org, each after its
-   dependencies, with trusted publishing, so no API key is stored. A re-run skips versions already
-   pushed.
+   dependencies, with trusted publishing, so no API key is stored. A re-run skips a version already
+   pushed only when RubyGems.org serves the same bytes (SHA-256); otherwise it fails.
 
 To release: set `VERSION`, merge to `main`, then:
 
@@ -304,6 +309,17 @@ One-time setup, before the first release:
 - A tag ruleset for `v*` tags, restricting who may create, update or delete them. Anyone who can push a
   tag runs the tagged commit's own copy of the workflow, so the ruleset and the environments'
   reviewers are the controls that hold.
+- Review of workflow changes on `main`: a `.github/CODEOWNERS` naming the release owners for
+  `/.github/`, with the `main` ruleset requiring code-owner review, so a pull request can't change a
+  release's checks unreviewed.
+
+Before approving a release's `github-release` or `rubygems` deployment, compare the workflow that run
+used with `main`'s; any difference means the tagged commit changed its own checks:
+
+```sh
+git fetch origin main --tags
+git diff origin/main v0.9.4 -- .github/workflows/
+```
 
 ### Verifying a gem
 

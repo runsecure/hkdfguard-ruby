@@ -50,7 +50,7 @@ other operating systems).
 |---|---|---|---|---|
 | M1 | Medium | Certificates | PKCS#12 loading doesn't match key to certificate or require protection | ☑ |
 | M2 | Medium | Azure cache | Tokens and `ENV` exposed through `inspect` | ☑ |
-| M3 | Medium | Release | `push_gems.rb` accepts "already pushed" without comparing content | ☐ |
+| M3 | Medium | Release | `push_gems.rb` accepts "already pushed" without comparing content | ☑ |
 | M4 | Medium | Vault client | Followed redirect sends the token to any HTTPS host | ☐ |
 | M5 | Medium | Linux loader | Executable's `DT_RPATH` is not checked | ☐ |
 | L1 | Low | Crypto core | `SecretBuffer#dup` shares freed memory | ☐ |
@@ -72,12 +72,12 @@ other operating systems).
 | L17 | Low | Vault client | Duplicate `auth` member raises `NoMethodError` on json < 3 | ☐ |
 | L18 | Low | Certificates | PKCS#11 `pin-value` guard only checks the query part | ☑ |
 | L19 | Low | Certificates | DN case folding maps non-ASCII letters to ASCII | ☑ |
-| L20 | Low | Release | `check_gems.rb` misses extensions, executables, dependencies | ☐ |
-| L21 | Low | Build | `Rakefile` shell-quotes a path with `String#dump` | ☐ |
-| L22 | Low | Build | Lockfile and gemspec hardening gaps | ☐ |
+| L20 | Low | Release | `check_gems.rb` misses extensions, executables, dependencies | ☑ |
+| L21 | Low | Build | `Rakefile` shell-quotes a path with `String#dump` | ☑ |
+| L22 | Low | Build | Lockfile and gemspec hardening gaps | ☑ |
 | L23 | Low | Release | Release workflow runs from the tagged commit's own copy | ☐ |
 | L24 | Low | Vault generator | Spec strings written raw into generated comments | ☐ |
-| L25 | Low | Release | Reproducibility proven in one environment only | ☐ |
+| L25 | Low | Release | Reproducibility proven in one environment only | ☑ |
 
 ---
 

@@ -11,6 +11,6 @@ Gem::Specification.new do |spec|
                  "AAD, service names, the error hierarchy, secret buffers - and the duck-typed interfaces " \
                  "between them."
   )
-  spec.add_dependency "fiddle", ">= 1.1"
+  spec.add_dependency "fiddle", ">= 1.1", "< 2"
   spec.add_dependency "hkdfguard-diagnostics", HkdfGuardGemspec::VERSION
 end

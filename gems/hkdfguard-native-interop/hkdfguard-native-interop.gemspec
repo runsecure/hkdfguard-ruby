@@ -11,6 +11,6 @@ Gem::Specification.new do |spec|
                  "Windows - after checking its ownership, permissions, code signature and environment - and " \
                  "calls its functions through Fiddle."
   )
-  spec.add_dependency "fiddle", ">= 1.1"
+  spec.add_dependency "fiddle", ">= 1.1", "< 2"
   spec.add_dependency "hkdfguard-abstractions", HkdfGuardGemspec::VERSION
 end

@@ -183,6 +183,51 @@ commit's own workflow), L25 (reproducibility shown in one environment).
 an extension, executable or unlisted dependency, two independent builds match, and the settings in L23
 are confirmed. Do this group before pushing the first `v*` tag.
 
+**Status (2026-12-22): code done, not yet committed; L23's settings still need action.** As built:
+- **M3.** `push` takes the `gem push` runner and the versions lookup as arguments, so it's tested
+  offline. On "Repushing ... not allowed" it returns `:already` only when RubyGems.org's `sha` for that
+  version (ruby platform) equals the local file's SHA-256. A different digest, or no such version
+  listed, is `:failed`. I confirmed that the API's `sha` is the `.gem` file's SHA-256 (`fiddle` 1.1.9).
+  The release's `build` job now also runs `push_gems.rb --check-published pkg` after the checks, so a
+  version already on RubyGems.org as other bytes stops the release before anything is attested.
+  (The planned check in the `version` job needs the built gems, so it runs in `build`.) As of
+  2026-12-22, none of the 19 names is on RubyGems.org.
+- **L20.** `check_gems.rb` now refuses:
+  - extensions and executables;
+  - a `require_paths` other than `["lib"]`;
+  - a third-party dependency missing from `THIRD_PARTY` or stating another range;
+  - a missing or different `allowed_push_host`;
+  - any difference between the `data.tar.gz` entries and `spec.files`.
+- **L21.** `IO.popen(["git", "-C", __dir__, ...])`.
+- **L22.**
+  - `Gemfile.lock` has a `CHECKSUMS` section: every remote gem, every platform. No locked version
+    changed.
+  - `allowed_push_host` is `https://rubygems.org`.
+  - `spec.files` comes from `git ls-files` and raises outside a checkout. The file lists are identical
+    to the old glob's for all 19 gems.
+  - The ranges are bounded below the next major: `fiddle`/`logger` `< 2`, `json` `< 4` (3.3.1 is
+    locked), `openssl` `< 5` (4.1.0 is locked).
+  - `.github/dependabot.yml` covers actions, and the lockfile only, for Bundler.
+- **L25.** `ruby-version: .ruby-version` in CI's `gems` job and the release's `build` and `rubygems`
+  jobs. CI builds on Linux and macOS, each from its own checkout, and a `gems-match` job compares their
+  SHA-256 lists. Locally, a macOS build and a `ruby:3.4.13` Linux container build matched byte for byte.
+  Release notes now open with the Ruby and RubyGems versions.
+- **Tests.** New `test/scripts/` (12 tests) for both scripts, run by `rake test:scripts`, `rake test`
+  and CI.
+- **L23: read on 2026-12-22 through the public API; not ticked.**
+  - The `v*` tag ruleset ("Version Tag Rules") is active: it restricts creation, update and deletion,
+    blocks force-pushes, and requires signatures.
+  - **There are no environments.** `github-release` and `rubygems` don't exist. GitHub creates a
+    missing environment with no protection rules when a workflow first uses it, so a tag pushed now
+    would publish with no approval. Create both, restricted to `v*` tags and with required reviewers,
+    before the first tag.
+  - The `main` rulesets require a pull request with 0 approvals and code-owner review, but the
+    repository has no `CODEOWNERS`, so a change to `.github/**` needs no review. Add
+    `.github/CODEOWNERS` with `/.github/` owned by the release owners. With one maintainer, an
+    approval requirement can't be met by the author, so decide whether a second reviewer, or
+    bypass for the owner, is the policy.
+  - The approver check is in the README under "Building and releasing".
+
 ---
 
 ## Group 4 — Vault client

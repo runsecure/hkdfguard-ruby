@@ -10,6 +10,6 @@ Gem::Specification.new do |spec|
     description: "The OpenTelemetry names and log events every HkdfGuard gem emits, identical to the .NET " \
                  "and other ports' so one dashboard reads them all."
   )
-  spec.add_dependency "logger", ">= 1.6"
+  spec.add_dependency "logger", ">= 1.6", "< 2"
   spec.add_dependency "opentelemetry-api", "~> 1.4"
 end

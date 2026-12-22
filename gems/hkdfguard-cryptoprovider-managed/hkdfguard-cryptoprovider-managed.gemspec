@@ -12,5 +12,5 @@ Gem::Specification.new do |spec|
   )
   spec.add_dependency "hkdfguard-abstractions", HkdfGuardGemspec::VERSION
   spec.add_dependency "hkdfguard-diagnostics", HkdfGuardGemspec::VERSION
-  spec.add_dependency "openssl", ">= 3.2"
+  spec.add_dependency "openssl", ">= 3.2", "< 5"
 end

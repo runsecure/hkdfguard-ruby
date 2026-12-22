@@ -15,6 +15,9 @@ holds the DEK. Each key uses AES-256-GCM or ChaCha20-Poly1305.
 
 - **Ruby 3.3 or later, linked against OpenSSL 3.** The macOS system Ruby (2.6, LibreSSL) isn't
   supported. Use rbenv, asdf, Homebrew or your distribution's Ruby.
+- **Third-party gems within a major version:** `fiddle` 1.x (from 1.1), `json` 2.7 to 3.x, `logger`
+  1.x (from 1.6), `openssl` 3.2 to 4.x, `opentelemetry-api` 1.x (from 1.4), and for the AWS cache
+  `aws-sdk-secretsmanager` 1.x (from 1.100). A later major version needs a later HkdfGuard release.
 - **The native library 0.9.4 or later** on every host that opens key files: macOS (Apple silicon,
   13 or later), Linux and Windows. The loaders refuse anything older.
 - **Key files beneath a key file root**, as the native library's policy requires: on macOS

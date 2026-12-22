@@ -9,11 +9,14 @@
 #
 # * pkg holds exactly one .gem for it, and nothing else;
 # * every gem has the repository's VERSION, and with --tag that version is the tag without its "v";
-# * every gem is MPL-2.0, carries the repository's LICENSE byte for byte, and requires MFA to push;
+# * every gem is MPL-2.0, carries the repository's LICENSE byte for byte, requires MFA to push, and
+#   may be pushed to RubyGems.org only;
 # * each dependency on a sibling gem is pinned to exactly this version, and names a gem being
-#   published;
+#   published; every other runtime dependency is one THIRD_PARTY lists, with its requirement;
+# * no gem builds an extension or installs an executable, and each loads from lib alone;
 # * every gem installs files only under lib/hkdfguard/ (the hkdfguard meta-gem: lib/hkdfguard.rb
-#   alone), ships no tests, and no two gems install the same file;
+#   alone), ships no tests, and no two gems install the same file; the files a gem holds are those its
+#   specification lists;
 # * the hkdfguard meta-gem depends on the core gems.
 #
 # Standard library and RubyGems only, so it runs before anything is installed.
@@ -23,6 +26,13 @@ require "rubygems/package"
 ROOT = File.expand_path("..", __dir__)
 CORE = %w[hkdfguard-abstractions hkdfguard-diagnostics hkdfguard-cryptoprovider-managed hkdfguard-dataencryptionkey
           hkdfguard-native-interop hkdfguard-native].freeze
+PUSH_HOST = "https://rubygems.org"
+# Every runtime dependency outside this repository any gem may have, with the requirement it must
+# state. Adding one is a decision to review: it runs in every application that installs the gem.
+THIRD_PARTY = {
+  "aws-sdk-secretsmanager" => "~> 1.100", "fiddle" => ">= 1.1, < 2", "json" => ">= 2.7, < 4",
+  "logger" => ">= 1.6, < 2", "openssl" => ">= 3.2, < 5", "opentelemetry-api" => "~> 1.4"
+}.freeze
 
 def gem_names = Dir[File.join(ROOT, "gems", "*", "*.gemspec")].map { |path| File.basename(path, ".gemspec") }.sort
 
@@ -57,23 +67,58 @@ def check_gem(spec, package, version, license, published)
   problems << "#{name} is version #{spec.version}, not #{version}." unless spec.version.to_s == version
   problems << "#{name} is licensed #{spec.licenses.inspect}, not MPL-2.0." unless spec.licenses == ["MPL-2.0"]
   problems << "#{name} doesn't require MFA to push." unless spec.metadata["rubygems_mfa_required"] == "true"
+  unless spec.metadata["allowed_push_host"] == PUSH_HOST
+    problems << "#{name} may be pushed to #{spec.metadata['allowed_push_host'].inspect}, not only #{PUSH_HOST}."
+  end
   problems << "#{name}'s LICENSE isn't the repository's." unless contents(package, "LICENSE") == license
   spec.runtime_dependencies.each do |dependency|
-    next unless dependency.name.start_with?("hkdfguard")
-
-    unless published.include?(dependency.name)
-      problems << "#{name} depends on #{dependency.name}, which isn't being published."
-    end
-    unless dependency.requirement == Gem::Requirement.new("= #{version}")
-      problems << "#{name} depends on #{dependency.name} #{dependency.requirement}, not = #{version}."
-    end
+    problems.concat(check_dependency(name, dependency, version, published))
   end
+  problems.concat(check_loading(spec))
   problems.concat(check_files(spec))
+  problems.concat(check_contents(spec, data_entries(package)))
   if name == "hkdfguard"
     missing = CORE - spec.runtime_dependencies.map(&:name)
     problems << "hkdfguard doesn't depend on #{missing.join(', ')}." unless missing.empty?
   end
   problems
+end
+
+def check_dependency(name, dependency, version, published)
+  unless dependency.name.start_with?("hkdfguard")
+    expected = THIRD_PARTY[dependency.name]
+    return ["#{name} depends on #{dependency.name}, which THIRD_PARTY doesn't list."] if expected.nil?
+    return [] if dependency.requirement == Gem::Requirement.new(*expected.split(", "))
+
+    return ["#{name} depends on #{dependency.name} #{dependency.requirement}, not #{expected}."]
+  end
+  problems = []
+  unless published.include?(dependency.name)
+    problems << "#{name} depends on #{dependency.name}, which isn't being published."
+  end
+  unless dependency.requirement == Gem::Requirement.new("= #{version}")
+    problems << "#{name} depends on #{dependency.name} #{dependency.requirement}, not = #{version}."
+  end
+  problems
+end
+
+# Nothing runs at install time, and nothing is put on the PATH or the load path but lib.
+def check_loading(spec)
+  problems = []
+  problems << "#{spec.name} builds extensions: #{spec.extensions.join(', ')}." unless spec.extensions.empty?
+  problems << "#{spec.name} installs executables: #{spec.executables.join(', ')}." unless spec.executables.empty?
+  unless spec.require_paths == ["lib"]
+    problems << "#{spec.name} loads from #{spec.require_paths.inspect}, not [\"lib\"]."
+  end
+  problems
+end
+
+# The files the gem holds are exactly those its specification lists, the ones checked above.
+def check_contents(spec, entries)
+  extra = entries - spec.files
+  missing = spec.files - entries
+  problems = extra.map { |path| "#{spec.name} holds #{path}, which its specification doesn't list." }
+  problems + missing.map { |path| "#{spec.name}'s specification lists #{path}, which it doesn't hold." }
 end
 
 def check_files(spec)
@@ -88,16 +133,21 @@ def check_files(spec)
 end
 
 def contents(package, path)
+  each_data_entry(package) { |file| return file.read if file.full_name == path }
+  nil
+end
+
+# The names of the entries in the gem's data.tar.gz: the files it installs.
+def data_entries(package) = [].tap { |names| each_data_entry(package) { |file| names << file.full_name } }
+
+def each_data_entry(package, &)
   File.open(package.gem.path, "rb") do |io|
     Gem::Package::TarReader.new(io).each do |entry|
       next unless entry.full_name == "data.tar.gz"
 
-      Zlib::GzipReader.wrap(entry) do |gzip|
-        Gem::Package::TarReader.new(gzip).each { |file| return file.read if file.full_name == path }
-      end
+      Zlib::GzipReader.wrap(entry) { |gzip| Gem::Package::TarReader.new(gzip).each(&) }
     end
   end
-  nil
 end
 
 if $PROGRAM_NAME == __FILE__

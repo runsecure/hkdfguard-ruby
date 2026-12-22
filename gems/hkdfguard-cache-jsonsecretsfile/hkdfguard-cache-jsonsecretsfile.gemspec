@@ -14,5 +14,5 @@ Gem::Specification.new do |spec|
   spec.add_dependency "hkdfguard-abstractions", HkdfGuardGemspec::VERSION
   spec.add_dependency "hkdfguard-cache", HkdfGuardGemspec::VERSION
   spec.add_dependency "hkdfguard-securefile", HkdfGuardGemspec::VERSION
-  spec.add_dependency "json", ">= 2.7"
+  spec.add_dependency "json", ">= 2.7", "< 4"
 end
