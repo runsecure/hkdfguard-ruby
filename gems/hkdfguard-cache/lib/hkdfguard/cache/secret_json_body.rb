@@ -13,8 +13,8 @@ module HkdfGuard
       MAX_BODY_LENGTH = 1024 * 1024
 
       # What one read looks for (a text, and maybe a base64, property; or with no text property every
-      # member as a key) and what it has found so far.
-      Target = Struct.new(:text_property, :base64_property, :sink, :secrets, :keys, :handed_over)
+      # member as a key), where it goes (a sink, or with none kept in extracted) and what it has found so far.
+      Target = Struct.new(:text_property, :base64_property, :sink, :secrets, :keys, :handed_over, :extracted)
       private_constant :Target
 
       module_function
@@ -36,6 +36,24 @@ module HkdfGuard
         read(body, sink, object_path, Target.new(text_property, base64_property, sink, [], {}, false))
       end
 
+      # Takes the value of body's property, in the object reached through object_path, out as it is -
+      # unescaped, but not decoded - into a SecretBuffer the caller closes, for a store whose value
+      # must be checked (against a checksum, say) before it is handed over. Returns that buffer (nil
+      # for a missing, null or empty property) and the body with the value replaced by "". body is
+      # wiped, unless frozen.
+      #
+      # Raises InvalidDataError as capture does.
+      def extract(body, property, object_path: [])
+        raise ArgumentError, "property is required." if property.nil? || property.empty?
+
+        target = Target.new(property, nil, nil, [], {}, false, nil)
+        redacted = read(body, nil, object_path, target, extracting: true)
+        [target.extracted, redacted]
+      rescue StandardError
+        target&.extracted&.close
+        raise
+      end
+
       # Hands each member of the object reached through object_path to sink as a key, as
       # SecretValueSink#set_bytes_with_json_keys describes - for a store whose secrets are sets of
       # keys, such as HashiCorp Vault's KV: %w[data data] for
@@ -49,8 +67,8 @@ module HkdfGuard
         nil
       end
 
-      def read(body, sink, object_path, target)
-        check_arguments(body, sink, object_path)
+      def read(body, sink, object_path, target, extracting: false)
+        check_arguments(body, sink, object_path, extracting: extracting)
         object_path = object_path.map(&:to_s)
         json = body.frozen? ? body.b : body
         encoding = json.encoding
@@ -62,9 +80,9 @@ module HkdfGuard
       end
       private_class_method :read
 
-      def check_arguments(body, sink, object_path)
+      def check_arguments(body, sink, object_path, extracting:)
         raise ArgumentError, "A response body (a String) is required." unless body.is_a?(String)
-        raise ArgumentError, "A SecretValueSink is required." unless sink.is_a?(SecretValueSink)
+        raise ArgumentError, "A SecretValueSink is required." unless extracting || sink.is_a?(SecretValueSink)
         raise ArgumentError, "object_path must be an Array of property names." unless object_path.is_a?(Array)
         raise ArgumentError, "A property name in the path is nil or empty." if object_path.any? { |n| n.to_s.empty? }
         return if body.bytesize < MAX_BODY_LENGTH
@@ -134,7 +152,8 @@ module HkdfGuard
       def hand_over_once(scanner, token, base64, target)
         raise InvalidDataError, "The response body holds more than one secret value." if target.handed_over
 
-        hand_over(scanner.copy_value(*token), base64, target.sink)
+        buffer = scanner.copy_value(*token)
+        target.sink.nil? ? target.extracted = buffer : hand_over(buffer, base64, target.sink)
         target.handed_over = true
       end
       private_class_method :hand_over_once

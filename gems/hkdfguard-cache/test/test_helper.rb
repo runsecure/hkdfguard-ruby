@@ -6,6 +6,7 @@ require "hkdfguard/cache"
 require_relative "../../../test/support/fakes"
 require_relative "../../../test/support/secrets"
 require_relative "../../../test/support/trusted_folder"
+require_relative "../../../test/support/fake_store"
 
 module CacheTest
   C = HkdfGuard::Cache

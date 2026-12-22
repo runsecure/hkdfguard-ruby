@@ -311,7 +311,43 @@ Differences from .NET:
   responses.
 - The TLS 1.2 minimum and the `insecure_skip_verify` opt-in, which logs a warning, are kept for parity.
 
+### Done: Phase 5 (2026-12-22)
+
+Gems: `hkdfguard-cache-awssecretsmanager`, `hkdfguard-cache-azurekeyvault` and
+`hkdfguard-cache-googlesecretmanager`. `hkdfguard-cache` gained `HttpsReader` (used by the two REST caches),
+`RemoteSecretStoreError` and `SecretJsonBody.extract`. All 16 gems with tests are at 100% line and branch
+coverage, and RuboCop is clean.
+
+| Part | Verified by |
+|---|---|
+| AWS | Stubbed HTTP responses run through the SDK's own handler stack, so the capture handler sees each raw body. Covered: string and binary secrets, key/value splitting, the blanked body the SDK parses, `ResourceNotFoundException` as missing, an answer for another name, untrustworthy bodies, failures and their retry on the next lookup, credential failures, and refusing `http_wire_trace`. The stock `Aws::SecretsManager::Client` is shown to be unchanged. |
+| Azure | A fake HTTPS Key Vault on loopback, trusting a test CA. Covered: bearer token and scope, names that differ only in case, JSON keys, 404 and empty values as missing, answers for another secret, untrustworthy bodies, refusals with Key Vault's error code, transient retries, credential failures, an untrusted or unreachable vault, and the default scope for each cloud. The CLI credential is tested with a stand-in `az` script (caching, tenant, both expiry formats, failures, timeout, missing CLI). The managed identity credential is tested against fake App Service and IMDS endpoints. |
+| Google | A fake HTTPS Secret Manager on loopback. Covered: name checks (exact, `versions/*`), CRC32C (RFC 3720 test vectors and a corrupted payload), binary and JSON payloads, a 64 KiB payload, 404 and empty payloads as missing, refusals with Google's error status, retries, and googleauth-style `apply` credentials. |
+| `HttpsReader` | Tests against the fake store: TLS verification, size limits and the body deadline, retry delays and `Retry-After`, and refusal messages in both stores' error formats. |
+| Real stores | Not run yet: no cloud accounts were available. The tests are skipped unless `HKDFGUARD_TEST_AWS_*`, `_AZURE_*` or `_GOOGLE_*` is set. |
+| Linux | Docker (`ruby:3.4`): the five cache gems' tests as an ordinary user. |
+
+Differences from .NET:
+- No async APIs.
+- **AWS:** the cache builds its own client class (a subclass of the SDK's, with one extra handler), so
+  other Secrets Manager clients in the process are unaffected. The capture buffer is set up at 1 MiB
+  (the largest body accepted) so it is never reallocated, which would leave an unwiped copy behind. A
+  client configured with `http_wire_trace` is refused, as .NET refuses content logging.
+- **Azure and Google:** these use the REST API through `HttpsReader` rather than an SDK. There is no
+  maintained Ruby Key Vault SDK, and gRPC's receive buffers can't be wiped from Ruby.
+  - The credential is duck-typed: `token(scope)`, or googleauth's `apply`.
+  - Azure ships `AzureCliCredential` and `ManagedIdentityCredential` (App Service and IMDS) in place
+    of `DefaultAzureCredential`. Workload identity, certificates and client secrets are left to the
+    caller's own credential.
+  - Google has no built-in credential. Use googleauth or your own.
+  - Retries follow the Azure SDK's defaults: 3 retries, exponential from 0.8 s, honouring
+    `Retry-After`, at most 60 s.
+  - Key Vault's challenge-based authentication isn't performed. The token scope is derived from the
+    vault's host, or given.
+- What can't be wiped are the buffers below the capture: Net::HTTP's and OpenSSL's.
+- TLS 1.2 is the minimum, as in .NET and the AWS SDK.
+
 ### Next
 
-Phase 5 (cloud secret stores). Before 1.0, add a Windows CI runner to verify both Windows system
-layers.
+Phase 6 (templates and certificates). Run the real-store tests once against each cloud before 1.0.
+Before 1.0, also add a Windows CI runner to verify both Windows system layers.

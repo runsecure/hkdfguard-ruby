@@ -1,9 +1,31 @@
 PATH
+  remote: gems/hkdfguard-cache-googlesecretmanager
+  specs:
+    hkdfguard-cache-googlesecretmanager (0.9.4)
+      hkdfguard-abstractions (= 0.9.4)
+      hkdfguard-cache (= 0.9.4)
+
+PATH
   remote: gems/hkdfguard-abstractions
   specs:
     hkdfguard-abstractions (0.9.4)
       fiddle (>= 1.1)
       hkdfguard-diagnostics (= 0.9.4)
+
+PATH
+  remote: gems/hkdfguard-cache-awssecretsmanager
+  specs:
+    hkdfguard-cache-awssecretsmanager (0.9.4)
+      aws-sdk-secretsmanager (~> 1.100)
+      hkdfguard-abstractions (= 0.9.4)
+      hkdfguard-cache (= 0.9.4)
+
+PATH
+  remote: gems/hkdfguard-cache-azurekeyvault
+  specs:
+    hkdfguard-cache-azurekeyvault (0.9.4)
+      hkdfguard-abstractions (= 0.9.4)
+      hkdfguard-cache (= 0.9.4)
 
 PATH
   remote: gems/hkdfguard-cache-hashicorpvault
@@ -114,8 +136,27 @@ GEM
   remote: https://rubygems.org/
   specs:
     ast (2.4.3)
+    aws-eventstream (1.4.1)
+    aws-partitions (1.1325.0)
+    aws-sdk-core (3.277.0)
+      aws-eventstream (~> 1, >= 1.4.1)
+      aws-partitions (~> 1, >= 1.992.0)
+      aws-sigv4 (~> 1.9)
+      base64
+      bigdecimal
+      jmespath (~> 1, >= 1.6.1)
+      logger
+      rexml (~> 3.4, >= 3.4.2)
+    aws-sdk-secretsmanager (1.152.0)
+      aws-sdk-core (~> 3, >= 3.277.0)
+      aws-sigv4 (~> 1.5)
+    aws-sigv4 (1.12.1)
+      aws-eventstream (~> 1, >= 1.0.2)
+    base64 (0.3.0)
+    bigdecimal (4.1.4)
     docile (1.4.1)
     fiddle (1.1.9)
+    jmespath (1.7.0)
     json (3.3.1)
     language_server-protocol (3.17.0.6)
     lint_roller (1.1.0)
@@ -141,6 +182,7 @@ GEM
     rainbow (3.1.1)
     rake (13.4.2)
     regexp_parser (2.13.4)
+    rexml (3.5.1)
     rubocop (1.93.0)
       json (>= 2.3)
       language_server-protocol (~> 3.17.0.2)
@@ -187,6 +229,9 @@ DEPENDENCIES
   hkdfguard!
   hkdfguard-abstractions!
   hkdfguard-cache!
+  hkdfguard-cache-awssecretsmanager!
+  hkdfguard-cache-azurekeyvault!
+  hkdfguard-cache-googlesecretmanager!
   hkdfguard-cache-hashicorpvault!
   hkdfguard-cache-jsonsecretsfile!
   hkdfguard-cryptoprovider-managed!

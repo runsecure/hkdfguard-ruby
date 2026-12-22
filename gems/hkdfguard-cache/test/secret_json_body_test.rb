@@ -235,4 +235,33 @@ class SecretJsonBodyTest < Minitest::Test
 
     assert_nil @cache.decrypt("item")
   end
+
+  def test_extract_takes_the_raw_value_out_for_the_caller_to_check
+    body = +'{"name":"n","payload":{"data":"c2Vj\u0072ZXQ=","dataCrc32c":"1"},"data":"top"}'
+    buffer, redacted = Body.extract(body, "data", object_path: ["payload"])
+
+    assert_equal "c2VjrZXQ=", buffer.read
+    assert_equal '{"name":"n","payload":{"data":"","dataCrc32c":"1"},"data":"top"}', redacted
+    assert(body.bytes.all?(&:zero?))
+  ensure
+    buffer&.close
+  end
+
+  def test_extract_without_a_value_returns_nil
+    [+'{"payload":{}}', +'{"payload":{"data":null}}', +'{"payload":{"data":""}}', +'{"data":"x"}'].each do |body|
+      buffer, redacted = Body.extract(body, "data", object_path: ["payload"])
+
+      assert_nil buffer
+      assert_kind_of String, redacted
+    end
+  end
+
+  def test_extract_refuses_two_values_and_closes_what_it_took
+    error = assert_raises(HkdfGuard::InvalidDataError) { Body.extract(+'{"data":"a","data":"b"}', "data") }
+
+    assert_includes error.message, "more than one secret value"
+    assert_raises(ArgumentError) { Body.extract(+"{}", "") }
+    assert_raises(ArgumentError) { Body.extract(+"{}", nil) }
+    assert_raises(ArgumentError) { Body.extract(nil, "data") }
+  end
 end
