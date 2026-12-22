@@ -1,0 +1,270 @@
+# frozen_string_literal: true
+
+module HkdfGuard
+  module Options
+    # The configuration KeyRingBuilder exposes, as plain data: the service name, the default
+    # algorithm, where ephemeral keys live and how they rotate, and the key files and ephemeral keys
+    # to register. It carries no behavior: the crypto provider factory and format provider a ring
+    # needs still come from the caller, through the builder #apply_to fills in.
+    #
+    # Read it from configuration with .from_h, check it with #validate (or #validate!), then
+    # #apply_to a KeyRingBuilder and build that.
+    class HkdfGuardOptions
+      # The longest rotation period, in whole hours: the longest a .NET timer supports.
+      MAX_EPHEMERAL_KEY_ROTATION_HOURS = 1193
+      # The longest retention: ten years, far beyond any process's lifetime. A larger value would be a
+      # typo.
+      MAX_EPHEMERAL_KEY_RETENTION_HOURS = 87_600
+
+      ATTRIBUTES = {
+        "ServiceName" => :service_name, "Algorithm" => :algorithm, "EphemeralKeyStorage" => :ephemeral_key_storage,
+        "EphemeralKeyRotationHours" => :ephemeral_key_rotation_hours,
+        "DisableEphemeralKeyRotation" => :disable_ephemeral_key_rotation,
+        "EphemeralKeyRetentionHours" => :ephemeral_key_retention_hours, "KeyFiles" => :key_files,
+        "EphemeralKeys" => :ephemeral_keys
+      }.freeze
+      KEY_FILE_ATTRIBUTES = { "Version" => :version, "Path" => :path, "Algorithm" => :algorithm }.freeze
+
+      # The service whose KEK the key files (and native ephemeral keys) are wrapped under.
+      attr_accessor :service_name
+      # The ring's default algorithm (an AeadAlgorithm, its name, symbol or number); nil keeps
+      # KeyRingBuilder's, AES-256-GCM.
+      attr_accessor :algorithm
+      # Where ephemeral keys live (an EphemeralKeyStorage, "Managed" or "Native"); nil keeps Managed.
+      # Native needs service_name and a KEK for it on the host.
+      attr_accessor :ephemeral_key_storage
+      # Hours between scheduled ephemeral key rotations, 1 to MAX_EPHEMERAL_KEY_ROTATION_HOURS; nil
+      # keeps 24. Applies only with ephemeral keys; can't be combined with
+      # disable_ephemeral_key_rotation. While rotation is on, the highest ephemeral version must be
+      # above every key file version, or the first rotation would replace the key file as current.
+      attr_accessor :ephemeral_key_rotation_hours
+      # True turns scheduled rotation off: the ephemeral key built at startup stays current until the
+      # process restarts. Required when a key file version is above every ephemeral version.
+      attr_accessor :disable_ephemeral_key_rotation
+      # Hours a superseded ephemeral key stays registered for decryption after a rotation, 1 to
+      # MAX_EPHEMERAL_KEY_RETENTION_HOURS; nil keeps 24.
+      attr_accessor :ephemeral_key_retention_hours
+      # KeyFileOptions: versions whose DEK the native library opens from a key file.
+      attr_accessor :key_files
+      # Versions whose key is generated fresh in memory on first use and never written anywhere.
+      attr_accessor :ephemeral_keys
+
+      def initialize(**attributes)
+        @disable_ephemeral_key_rotation = false
+        @key_files = []
+        @ephemeral_keys = []
+        attributes.each do |name, value|
+          raise ArgumentError, "Unknown HkdfGuard option: #{name}." unless ATTRIBUTES.value?(name)
+
+          public_send(:"#{name}=", value)
+        end
+      end
+
+      # Options from a configuration Hash, as .NET's binder reads its section: keys in .NET's
+      # PascalCase ("ServiceName", "KeyFiles") or Ruby's snake_case, as Strings or Symbols, ignoring
+      # case; numbers and booleans as values or as their text (from ENV or YAML). Keys it doesn't know
+      # are ignored, as .NET's binder ignores them. Raises ArgumentError for a value that can't be
+      # what its key needs.
+      def self.from_h(hash)
+        raise ArgumentError, "HkdfGuard options must be read from a Hash." unless hash.is_a?(Hash)
+
+        new.tap do |options|
+          each_known(hash, ATTRIBUTES) do |attribute, name, value|
+            options.public_send(:"#{attribute}=", convert(attribute, name, value))
+          end
+        end
+      end
+
+      def self.each_known(hash, attributes)
+        lookup = attributes.flat_map do |name, attribute|
+          [[name.downcase, attribute], [attribute.to_s, attribute]]
+        end.to_h
+        hash.each do |key, value|
+          attribute = lookup[key.to_s.downcase]
+          yield attribute, attributes.key(attribute), value if attribute
+        end
+      end
+      private_class_method :each_known
+
+      def self.convert(attribute, name, value)
+        case attribute
+        when :ephemeral_key_rotation_hours, :ephemeral_key_retention_hours then integer(name, value, nullable: true)
+        when :disable_ephemeral_key_rotation then boolean(name, value)
+        when :key_files then list(name, value).map { |entry| key_file(entry) }
+        when :ephemeral_keys then list(name, value).map { |entry| integer(name, entry) }
+        else value&.to_s
+        end
+      end
+      private_class_method :convert
+
+      def self.key_file(entry)
+        raise ArgumentError, "Each of KeyFiles must be a Hash." unless entry.is_a?(Hash)
+
+        KeyFileOptions.new.tap do |key_file|
+          each_known(entry, KEY_FILE_ATTRIBUTES) do |attribute, name, value|
+            key_file[attribute] = attribute == :version ? integer("KeyFiles:#{name}", value) : value&.to_s
+          end
+        end
+      end
+      private_class_method :key_file
+
+      # A list, or - as .NET's configuration flattens one - a Hash of index to element.
+      def self.list(name, value)
+        case value
+        when nil then []
+        when Array then value
+        when Hash then value.sort_by { |index, _| integer("#{name} index", index) }.map(&:last)
+        else raise ArgumentError, "#{name} must be a list."
+        end
+      end
+      private_class_method :list
+
+      def self.integer(name, value, nullable: false)
+        return nil if nullable && (value.nil? || value == "")
+        return value if value.is_a?(Integer)
+
+        Integer(value.to_s.strip, 10)
+      rescue ArgumentError, TypeError
+        raise ArgumentError, "#{name} must be a whole number: #{value.inspect}."
+      end
+      private_class_method :integer
+
+      def self.boolean(name, value)
+        return value if [true, false].include?(value)
+        return false if value.nil? || value == ""
+
+        { "true" => true, "false" => false }.fetch(value.to_s.strip.downcase) do
+          raise ArgumentError, "#{name} must be true or false: #{value.inspect}."
+        end
+      end
+      private_class_method :boolean
+
+      # Settings that contradict each other: #apply_to refuses these too, since applied one after the
+      # other the later would silently win.
+      def conflicts
+        return [] unless disable_ephemeral_key_rotation && !ephemeral_key_rotation_hours.nil?
+
+        ["DisableEphemeralKeyRotation and EphemeralKeyRotationHours can't both be set: one turns rotation off, the " \
+         "other schedules it."]
+      end
+
+      # Every reason these options can't build a ring, as .NET's HkdfGuardOptionsValidator words
+      # them: empty when they can.
+      def validate
+        failures = []
+        problem = Abstractions::ServiceNames.problem(service_name)
+        failures << "ServiceName is invalid: #{problem}" if problem
+        failures.concat(range_failures)
+        failures.concat(conflicts)
+        failures.concat(key_source_failures)
+        failures.concat(key_file_failures)
+        failures.concat(duplicate_version_failures)
+        failures.concat(rotation_layout_failures)
+      end
+
+      # Raises ValidationError, listing every reason, unless the options are valid. Returns self.
+      def validate!
+        failures = validate
+        raise ValidationError, failures unless failures.empty?
+
+        self
+      end
+
+      # Copies these options onto builder: service name, default algorithm, ephemeral key storage,
+      # rotation schedule and retention, every key file (with its algorithm) and every ephemeral key.
+      # The caller still supplies the crypto provider and format providers and builds the ring.
+      # Raises ArgumentError for settings that contradict each other (#conflicts); everything else
+      # #validate checks is the builder's to refuse, here or at build. Returns builder.
+      def apply_to(builder)
+        raise ArgumentError, "A KeyRingBuilder is required." if builder.nil?
+
+        conflict = conflicts.first
+        raise ArgumentError, conflict if conflict
+
+        builder.with_service_name(service_name) unless service_name.nil?
+        builder.with_algorithm(algorithm) unless algorithm.nil?
+        builder.with_ephemeral_key_storage(ephemeral_key_storage) unless ephemeral_key_storage.nil?
+        unless ephemeral_key_rotation_hours.nil?
+          builder.with_ephemeral_key_rotation(ephemeral_key_rotation_hours * 3600)
+        end
+        builder.without_ephemeral_key_rotation if disable_ephemeral_key_rotation
+        unless ephemeral_key_retention_hours.nil?
+          builder.with_ephemeral_key_retention(ephemeral_key_retention_hours * 3600)
+        end
+        key_files.each { |key_file| builder.with_key_file(key_file.version, key_file.path, key_file.algorithm) }
+        ephemeral_keys.each { |version| builder.with_ephemeral_key(version) }
+        builder
+      end
+
+      private
+
+      def range_failures
+        failures = []
+        unless in_range?(ephemeral_key_rotation_hours, MAX_EPHEMERAL_KEY_ROTATION_HOURS)
+          failures << "EphemeralKeyRotationHours must be between 1 and #{MAX_EPHEMERAL_KEY_ROTATION_HOURS}."
+        end
+        unless in_range?(ephemeral_key_retention_hours, MAX_EPHEMERAL_KEY_RETENTION_HOURS)
+          failures << "EphemeralKeyRetentionHours must be between 1 and #{MAX_EPHEMERAL_KEY_RETENTION_HOURS}."
+        end
+        failures
+      end
+
+      def in_range?(hours, max) = hours.nil? || (hours.is_a?(Integer) && hours.between?(1, max))
+
+      def key_source_failures
+        failures = []
+        failures << "At least one key file or ephemeral key is required." if key_files.empty? && ephemeral_keys.empty?
+        if !key_files.empty? && service_name.nil?
+          failures << "ServiceName is required with key files: it names the KEK they are wrapped under."
+        end
+        unless algorithm.nil? || Abstractions::AeadAlgorithm.valid?(algorithm)
+          failures << "Algorithm must be Aes256Gcm or ChaCha20Poly1305."
+        end
+        unless ephemeral_key_storage.nil? || Abstractions::EphemeralKeyStorage.valid?(ephemeral_key_storage)
+          failures << "EphemeralKeyStorage must be Managed or Native."
+        end
+        if native_storage? && !ephemeral_keys.empty? && service_name.nil?
+          failures << "ServiceName is required with native ephemeral keys: it names the KEK they are wrapped under."
+        end
+        failures
+      end
+
+      def native_storage?
+        !ephemeral_key_storage.nil? && Abstractions::EphemeralKeyStorage.valid?(ephemeral_key_storage) &&
+          Abstractions::EphemeralKeyStorage.coerce(ephemeral_key_storage) == Abstractions::EphemeralKeyStorage::NATIVE
+      end
+
+      def key_file_failures
+        key_files.flat_map do |key_file|
+          failures = []
+          failures << "KeyFiles version #{key_file.version} is missing a path." if key_file.path.to_s.strip.empty?
+          unless key_file.algorithm.nil? || Abstractions::AeadAlgorithm.valid?(key_file.algorithm)
+            failures << "KeyFiles version #{key_file.version} has an unknown algorithm; it must be Aes256Gcm or " \
+                        "ChaCha20Poly1305."
+          end
+          failures
+        end
+      end
+
+      def duplicate_version_failures
+        versions = key_files.map(&:version) + ephemeral_keys
+        versions.tally.select { |_, count| count > 1 }.keys.map do |version|
+          "Version #{version} is registered more than once across KeyFiles/EphemeralKeys."
+        end
+      end
+
+      # Each rotation adds its key at the current version + 1, so the first would take over from a key
+      # file above every ephemeral version - KeyRingBuilder refuses that layout at build.
+      def rotation_layout_failures
+        return [] if disable_ephemeral_key_rotation || ephemeral_keys.empty? || key_files.empty?
+
+        highest = key_files.map(&:version).max
+        return [] unless highest > ephemeral_keys.max
+
+        ["KeyFiles version #{highest} is above every ephemeral version, so the first scheduled rotation would " \
+         "replace it as the current version and new values would be encrypted under a key that does not survive a " \
+         "restart. Register an ephemeral key at a version above every key file, or set DisableEphemeralKeyRotation."]
+      end
+    end
+  end
+end

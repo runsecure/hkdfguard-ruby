@@ -32,7 +32,7 @@ One gem per .NET project, as NuGet and the Python port do, in one repository, wi
 | DataEncryptionKey | `hkdfguard-dataencryptionkey` | `hkdfguard/data_encryption_key` | `KeyRing`, `KeyRingBuilder`, protector, `DefaultFormatProvider` |
 | Native.Interop | `hkdfguard-native-interop` | `hkdfguard/native/interop` | Fiddle binding, loaders, hardening |
 | Native | `hkdfguard-native` | `hkdfguard/native` | `NativeCryptoProviderFactory`, `NativeCryptoProvider`, `NativeSecretSource` |
-| SecureFile | `hkdfguard-securefile` | `hkdfguard/secure_file` | `TrustedFile`, `KeyFileTrust` |
+| SecureFile | `hkdfguard-securefile` | `hkdfguard/secure_file` | `TrustedFile`, `KeyFileTrust`; depends on native-interop for `FileStatus`, the macOS ACL reader and the Windows bindings |
 | Cache | `hkdfguard-cache` | `hkdfguard/cache` | `ProtectedCache`, collection, `FilePerSecretCache`, `RemoteSecretCache`, JSON capture |
 | Cache.JsonSecretsFile | `hkdfguard-cache-jsonsecretsfile` | `hkdfguard/cache/json_secrets_file` | |
 | Cache.HashiCorpVault | `hkdfguard-cache-hashicorpvault` | `hkdfguard/cache/hashicorp_vault` | REST via the Vault integration gem |
@@ -263,7 +263,26 @@ Process hardening: plain `apply` passes on macOS. Strict `apply`
 (`REQUIRE_PROTECTED_SIGNATURE`) fails with -20 under rbenv's unsigned Ruby, as §6 expects. The
 strict test is opt-in through `HKDFGUARD_TEST_PROCESS_HARDENING=1`.
 
+### Done: Phase 3 (2026-12-21)
+
+Gems: `hkdfguard-securefile`, `hkdfguard-cache` (local parts), `hkdfguard-cache-jsonsecretsfile`,
+`hkdfguard-encryptedconfiguration`, `hkdfguard-options`. All 12 gems are at 100% line and branch
+coverage, and RuboCop is clean. The meta-gem still requires only the core gems.
+
+| Part | Verified by |
+|---|---|
+| `TrustedFile` on Unix | Unit tests with a fake file system, plus real files on macOS (including a refusal from a `chmod +a` ACL grant) and in Docker on Linux, both as root and as an ordinary user. Real files cover the shared lock and its conflict. |
+| `TrustedFile` on Windows: checks and wiring | Unit tests against a fake system on every OS: path form, final path, reparse points, owner and ACL rules, and the folder walk up to the root. |
+| `TrustedFile` on Windows: system layer (`secure_file/windows_system.rb`) | **Unverified**, like `windows/system.rb`. |
+| Caches and configuration | Unit tests. All 15 corpus values decrypt through `ProtectedConfiguration`, from a flat Hash, a nested document and YAML. The corpus names contain `:` and so can't be file names. The file caches show instead that a value moved under another name fails authentication. |
+| Options | Unit tests of every validation message, `from_h` with PascalCase and snake_case keys, and `apply_to` building a real `KeyRing`. |
+
+Differences from .NET:
+- No async or cancellation APIs.
+- Keys in `ProtectedConfiguration` fold ASCII case only, as the AAD binding does. A key that differs
+  only in non-ASCII case fails authentication.
+- `RemoteSecretCache` and the JSON capture scanner move to Phase 4 with Vault, their first user.
+
 ### Next
 
-Phase 3 (files, local caches, configuration), including the Windows `TrustedFile`. Then add a
-Windows CI runner to verify both Windows system layers.
+Phase 4 (HashiCorp Vault). Before 1.0, add a Windows CI runner to verify both Windows system layers.

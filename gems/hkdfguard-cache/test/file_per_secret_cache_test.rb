@@ -1,0 +1,223 @@
+# frozen_string_literal: true
+
+require_relative "test_helper"
+
+class FilePerSecretCacheTest < Minitest::Test
+  include CacheTest
+  include HkdfGuardTest::TrustedFolder
+
+  def setup
+    super
+    @ring = S.ring([1])
+    @format = HkdfGuard::DataEncryptionKey::DefaultFormatProvider.new(max_encrypted_length: 1 << 20)
+  end
+
+  def teardown
+    @ring.close
+    super
+  end
+
+  def cache(trust = me, folder = @dir) = C::FilePerSecretCache.new(folder, trust, @ring, @format)
+  def secret(name, plaintext, as: name) = write(as, S.protect(@ring, name, plaintext, format: @format))
+
+  def test_a_file_decrypts_through_every_lookup
+    secret("db-password", "s3cret ü")
+    c = cache
+
+    assert_equal "s3cret ü", c.decrypt("db-password")
+    assert_equal "s3cret ü".b, c.decrypt_bytes("db-password").read
+    assert_operator c.max_decrypted_length("db-password"), :>=, "s3cret ü".bytesize
+    assert_equal @dir, c.folder_path
+  end
+
+  def test_twenty_random_secrets_are_only_ciphertext_on_disk_and_served_from_memory_once_loaded
+    secrets = Array.new(20) { |i| ["secret-#{i}", Random.bytes(40).unpack1("H*")] }
+    secrets.each do |name, value|
+      secret(name, value)
+
+      refute_includes File.read(File.join(@dir, name)), value
+    end
+    c = cache
+    secrets.map { |name, value| Thread.new { assert_equal value, c.decrypt(name) } }.each(&:join)
+    secrets.each do |name, value|
+      File.delete(File.join(@dir, name))
+
+      assert_equal value, c.decrypt(name)
+    end
+  end
+
+  def test_surrounding_whitespace_is_ignored
+    write("padded", "  \n#{S.protect(@ring, 'padded', 'value')}\r\n\t")
+
+    assert_equal "value", cache.decrypt("padded")
+  end
+
+  def test_a_changed_file_is_picked_up_by_a_new_instance
+    secret("name", "first")
+    c = cache
+
+    assert_equal "first", c.decrypt("name")
+    secret("name", "second")
+
+    assert_equal "first", c.decrypt("name")
+    assert_equal "second", cache.decrypt("name")
+  end
+
+  def test_a_missing_secret_isnt_remembered
+    c = cache
+
+    assert_nil c.decrypt("later")
+    secret("later", "found")
+
+    assert_equal "found", c.decrypt("later")
+  end
+
+  def test_a_missing_or_empty_file_is_missing
+    write("empty", "")
+    write("blank", " \n ")
+    c = cache
+
+    assert_nil c.decrypt("missing")
+    assert_nil c.decrypt_bytes("empty")
+    assert_nil c.max_decrypted_length("blank")
+  end
+
+  def test_a_folder_removed_after_construction_reports_every_secret_missing
+    folder = File.join(@dir, "sub")
+    Dir.mkdir(folder, 0o700)
+    c = cache(me, folder)
+    Dir.rmdir(folder)
+
+    assert_nil c.decrypt("name")
+  end
+
+  def test_a_name_that_cant_be_a_file_name_is_missing_without_reading_outside_the_folder
+    secret("outside", "no")
+    sub = File.join(@dir, "sub")
+    Dir.mkdir(sub, 0o700)
+    c = cache(me, sub)
+
+    ["../outside", "..", ".", "a/b", "a\\b", "", ".hidden", "trailing.", "CON", "nul.txt", "Com1", "lpt9.log",
+     "ünïcode", "x" * 256, "with space"].each do |name|
+      assert_nil c.decrypt(name), name
+    end
+  end
+
+  def test_valid_names
+    assert C::FilePerSecretCache.valid_name?("a")
+    assert C::FilePerSecretCache.valid_name?("A-z_0.9")
+    assert C::FilePerSecretCache.valid_name?("x" * 255)
+    assert C::FilePerSecretCache.valid_name?("CONSOLE")
+    assert C::FilePerSecretCache.valid_name?("COM10")
+    assert C::FilePerSecretCache.valid_name?("con-fig")
+    refute C::FilePerSecretCache.valid_name?(nil)
+    refute C::FilePerSecretCache.valid_name?(:symbol)
+    refute C::FilePerSecretCache.valid_name?("prn.json")
+    refute C::FilePerSecretCache.valid_name?("abc".encode("UTF-16LE"))
+  end
+
+  def test_a_file_copied_under_another_name_fails_authentication_and_isnt_kept
+    secret("original", "value", as: "copy")
+    c = cache
+    assert_raises(HkdfGuard::AuthenticationTagMismatchError) { c.decrypt("copy") }
+    secret("copy", "fixed")
+
+    assert_equal "fixed", c.decrypt("copy")
+  end
+
+  def test_a_file_in_an_untrusted_location_is_refused_and_not_kept
+    skip "root owns, and so trusts, the test folder" if Process.euid.zero?
+    secret("name", "value")
+    c = cache(HkdfGuard::SecureFile::KeyFileTrust::ADMINISTRATORS_ONLY)
+    assert_raises(HkdfGuard::UnauthorizedAccessError) { c.decrypt("name") }
+    assert_raises(HkdfGuard::UnauthorizedAccessError) { c.decrypt("name") }
+  end
+
+  def test_key_versions
+    secret("old", "value")
+    @ring.add(2, S.key)
+
+    assert_equal "value", cache.decrypt("old")
+    write("unknown", @format.format(9, @ring.get(1).encrypt(+"value", "x")))
+    assert_raises(HkdfGuard::KeyNotFoundError) { cache.decrypt("unknown") }
+  end
+
+  def test_a_file_over_the_maximum_length_is_refused
+    write("huge", "x" * (C::FilePerSecretCache::MAX_FILE_LENGTH + 1))
+    assert_raises(HkdfGuard::InvalidDataError) { cache.decrypt("huge") }
+  end
+
+  def test_a_file_that_isnt_a_stored_value_is_refused
+    write("plain", "not encrypted")
+    assert_raises(HkdfGuard::FormatError) { cache.decrypt("plain") }
+    write("binary", "\xFF\xFE".b)
+    assert_raises(HkdfGuard::FormatError) { cache.decrypt("binary") }
+  end
+
+  def test_a_large_value
+    large = "ü" * 20_000
+    secret("large", large)
+
+    assert_equal large, cache.decrypt("large")
+  end
+
+  # The corpus' names are configuration keys ("ConnectionStrings:Orders"), which can't be file names,
+  # and each value is bound to its key: written under a file name, every one fails authentication.
+  def test_corpus_values_written_under_file_names_fail_authentication
+    ring = S.corpus_ring
+    c = C::FilePerSecretCache.new(@dir, me, ring, @format)
+    S.corpus_pipeline_entries.each_with_index do |(name, value, _), i|
+      refute C::FilePerSecretCache.valid_name?(name)
+      write("corpus-#{i}", value)
+      assert_raises(HkdfGuard::AuthenticationTagMismatchError) { c.decrypt("corpus-#{i}") }
+    end
+  ensure
+    ring&.close
+  end
+
+  def test_telemetry
+    secret("name", "value")
+    c = cache
+    HkdfGuardTest::RecordingMeterProvider.record do |meter|
+      HkdfGuardTest::RecordingTracerProvider.record do |tracer|
+        HkdfGuardTest.with_sensitive_logging(HkdfGuard::Diagnostics::Telemetry::CACHE) do
+          assert_equal "value", c.decrypt("name")
+          assert_nil c.decrypt("missing")
+          secret("other", "value", as: "bad")
+          assert_raises(HkdfGuard::AuthenticationTagMismatchError) { c.decrypt("bad") }
+        end
+        populate = tracer.named(Names::POPULATE)
+
+        assert_equal(%w[name missing bad], populate.map { |span| span.events.first.last["hkdfguard.name"] })
+        assert_equal([0, 0, 1], populate.map { |span| span.exceptions.size })
+      end
+      results = meter.counters.fetch("hkdfguard.cache.operations").adds.map { |_, tags| tags["hkdfguard.result"] }
+
+      assert_equal %w[success not_found error], results
+    end
+  end
+
+  def test_constructor_validates_its_arguments
+    trust = me
+    assert_raises(ArgumentError) { C::FilePerSecretCache.new(nil, trust, @ring, @format) }
+    assert_raises(ArgumentError) { C::FilePerSecretCache.new("", trust, @ring, @format) }
+    assert_raises(ArgumentError) { C::FilePerSecretCache.new(@dir, nil, @ring, @format) }
+    assert_raises(ArgumentError) { C::FilePerSecretCache.new(@dir, trust, nil, @format) }
+    assert_raises(ArgumentError) { C::FilePerSecretCache.new(@dir, trust, @ring, nil) }
+    error = assert_raises(HkdfGuard::FileNotFoundError) do
+      C::FilePerSecretCache.new(File.join(@dir, "none"), trust, @ring, @format)
+    end
+    assert_equal "The secrets folder '#{@dir}/none' doesn't exist.", error.message
+  end
+
+  def test_a_relative_folder_is_made_full
+    Dir.chdir(File.dirname(@dir)) do
+      assert_equal @dir, C::FilePerSecretCache.new(File.basename(@dir), me, @ring, @format).folder_path
+    end
+  end
+
+  def test_a_nil_name_raises
+    assert_raises(ArgumentError) { cache.decrypt(nil) }
+    assert_raises(ArgumentError) { cache.max_decrypted_length(nil) }
+  end
+end

@@ -132,32 +132,27 @@ module HkdfGuard
           def reparse_point?(path)
             attributes = attributes(path)
             if attributes == INVALID_FILE_ATTRIBUTES
-              raise SecurityCheckError, "Could not read the attributes of '#{path}' (error #{last_error})."
+              raise IOError, "Could not read the attributes of '#{path}' (error #{last_error})."
             end
 
             attributes.anybits?(FILE_ATTRIBUTE_REPARSE_POINT)
           end
 
           # path's owner and DACL entries. A NULL DACL grants everyone everything, so it reads as such.
+          # Raises IOError when they can't be read.
           def security(path)
-            owner = Fiddle::Pointer.malloc(POINTER, Fiddle::RUBY_FREE)
-            dacl = Fiddle::Pointer.malloc(POINTER, Fiddle::RUBY_FREE)
-            descriptor = Fiddle::Pointer.malloc(POINTER, Fiddle::RUBY_FREE)
-            name = wide(path)
-            error = call("advapi32", "GetNamedSecurityInfoW", [P, U, U, P, P, P, P, P], U, name, SE_FILE_OBJECT,
-                         OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, owner, nil, dacl, nil, descriptor)
-            unless error.zero?
-              raise SecurityCheckError,
-                    "Could not read the owner and access control of '#{path}' (error #{error}); refusing to load " \
-                    "the HkdfGuard native library."
+            read_security(path) do |owner, dacl, descriptor|
+              call("advapi32", "GetNamedSecurityInfoW", [P, U, U, P, P, P, P, P], U, wide(path), SE_FILE_OBJECT,
+                   OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, owner, nil, dacl, nil, descriptor)
             end
+          end
 
-            begin
-              owner_address = read_ptr(owner, 0)
-              Security.new(owner: owner_address.zero? ? nil : sid_string(owner_address),
-                           aces: aces(read_ptr(dacl, 0)))
-            ensure
-              call("kernel32", "LocalFree", [P], P, read_ptr(descriptor, 0))
+          # The owner and DACL entries of the file an open handle (an Integer HANDLE) refers to: what
+          # was opened, whatever its path now names. path names it in the error.
+          def handle_security(handle, path)
+            read_security(path) do |owner, dacl, descriptor|
+              call("advapi32", "GetSecurityInfo", [P, U, U, P, P, P, P, P], U, handle, SE_FILE_OBJECT,
+                   OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, owner, nil, dacl, nil, descriptor)
             end
           end
 
@@ -267,6 +262,26 @@ module HkdfGuard
           end
 
           private
+
+          # Yields slots for the owner, DACL and security descriptor to a Get*SecurityInfo call, and
+          # reads what it put there.
+          def read_security(path)
+            owner = Fiddle::Pointer.malloc(POINTER, Fiddle::RUBY_FREE)
+            dacl = Fiddle::Pointer.malloc(POINTER, Fiddle::RUBY_FREE)
+            descriptor = Fiddle::Pointer.malloc(POINTER, Fiddle::RUBY_FREE)
+            error = yield owner, dacl, descriptor
+            unless error.zero?
+              raise IOError,
+                    "Could not read the owner and access control of '#{path}' (error #{error})."
+            end
+
+            begin
+              owner_address = read_ptr(owner, 0)
+              Security.new(owner: owner_address.zero? ? nil : sid_string(owner_address), aces: aces(read_ptr(dacl, 0)))
+            ensure
+              call("kernel32", "LocalFree", [P], P, read_ptr(descriptor, 0))
+            end
+          end
 
           def with_trust_data(path, revocation, action, flags)
             file_path = wide(path)

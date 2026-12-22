@@ -14,7 +14,12 @@ A Ruby port of the HkdfGuard libraries (everything in `hkdfguard-dotnet` except 
 | `hkdfguard-dataencryptionkey` | `DataEncryptionKey`, `DataProtector`, `KeyRing` |
 | `hkdfguard-native-interop` | The verified loaders (macOS, Linux, Windows) and the Fiddle binding to the native library |
 | `hkdfguard-native` | `NativeCryptoProvider`, its factory, and `NativeSecretSource` |
-| `hkdfguard` | A meta-gem that requires all of the above |
+| `hkdfguard-securefile` | `TrustedFile` and `KeyFileTrust`: reads a file only from a location no untrusted account can write |
+| `hkdfguard-cache` | `ProtectedCache`, `ProtectedCacheCollection`, `FilePerSecretCache` |
+| `hkdfguard-cache-jsonsecretsfile` | `JsonSecretsFileReadOnlyCache` |
+| `hkdfguard-encryptedconfiguration` | `ProtectedConfiguration`: decrypts values from a Hash, `ENV` or flattened YAML |
+| `hkdfguard-options` | `HkdfGuardOptions`: reads, validates and applies the .NET `HkdfGuard` settings |
+| `hkdfguard` | A meta-gem that requires the core gems (diagnostics through native). Add the others as needed |
 
 ## Development
 

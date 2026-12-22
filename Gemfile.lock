@@ -1,9 +1,33 @@
 PATH
+  remote: gems/hkdfguard-options
+  specs:
+    hkdfguard-options (0.9.4)
+      hkdfguard-abstractions (= 0.9.4)
+      hkdfguard-dataencryptionkey (= 0.9.4)
+
+PATH
   remote: gems/hkdfguard-abstractions
   specs:
     hkdfguard-abstractions (0.9.4)
       fiddle (>= 1.1)
       hkdfguard-diagnostics (= 0.9.4)
+
+PATH
+  remote: gems/hkdfguard-cache-jsonsecretsfile
+  specs:
+    hkdfguard-cache-jsonsecretsfile (0.9.4)
+      hkdfguard-abstractions (= 0.9.4)
+      hkdfguard-cache (= 0.9.4)
+      hkdfguard-securefile (= 0.9.4)
+      json (>= 2.7)
+
+PATH
+  remote: gems/hkdfguard-cache
+  specs:
+    hkdfguard-cache (0.9.4)
+      hkdfguard-abstractions (= 0.9.4)
+      hkdfguard-diagnostics (= 0.9.4)
+      hkdfguard-securefile (= 0.9.4)
 
 PATH
   remote: gems/hkdfguard-cryptoprovider-managed
@@ -28,6 +52,14 @@ PATH
       opentelemetry-api (~> 1.4)
 
 PATH
+  remote: gems/hkdfguard-encryptedconfiguration
+  specs:
+    hkdfguard-encryptedconfiguration (0.9.4)
+      hkdfguard-abstractions (= 0.9.4)
+      hkdfguard-dataencryptionkey (= 0.9.4)
+      hkdfguard-diagnostics (= 0.9.4)
+
+PATH
   remote: gems/hkdfguard-native-interop
   specs:
     hkdfguard-native-interop (0.9.4)
@@ -41,6 +73,13 @@ PATH
       hkdfguard-abstractions (= 0.9.4)
       hkdfguard-cryptoprovider-managed (= 0.9.4)
       hkdfguard-diagnostics (= 0.9.4)
+      hkdfguard-native-interop (= 0.9.4)
+
+PATH
+  remote: gems/hkdfguard-securefile
+  specs:
+    hkdfguard-securefile (0.9.4)
+      hkdfguard-abstractions (= 0.9.4)
       hkdfguard-native-interop (= 0.9.4)
 
 PATH
@@ -130,11 +169,16 @@ PLATFORMS
 DEPENDENCIES
   hkdfguard!
   hkdfguard-abstractions!
+  hkdfguard-cache!
+  hkdfguard-cache-jsonsecretsfile!
   hkdfguard-cryptoprovider-managed!
   hkdfguard-dataencryptionkey!
   hkdfguard-diagnostics!
+  hkdfguard-encryptedconfiguration!
   hkdfguard-native!
   hkdfguard-native-interop!
+  hkdfguard-options!
+  hkdfguard-securefile!
   minitest (~> 5.25)
   rake (~> 13.2)
   rubocop (~> 1.69)
