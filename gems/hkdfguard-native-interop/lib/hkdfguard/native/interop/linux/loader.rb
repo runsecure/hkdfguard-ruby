@@ -17,8 +17,13 @@ module HkdfGuard
         #    a release is verified with Sigstore/cosign when the package is installed, so path
         #    integrity is what this loader enforces.
         # 3. Environment: every LD_LIBRARY_PATH directory and every path-named LD_PRELOAD or LD_AUDIT
-        #    object, in the environment the process started with (/proc/self/environ) and the current
-        #    one, must pass the same checks; none may be relative, empty or use $ORIGIN-style tokens.
+        #    object, in the environment the process started with (/proc/self/environ, read when this
+        #    gem is required) and the current one, must pass the same checks; none may be relative,
+        #    empty or use $ORIGIN-style tokens. A startup environment that can't be read, or doesn't
+        #    read as NAME=value entries, refuses: the current one alone isn't what the linker used.
+        #    The executable's DT_RPATH, which glibc searches before LD_LIBRARY_PATH for everything
+        #    the library pulls in (unless the executable also has DT_RUNPATH), is checked the same
+        #    way, its $ORIGIN taken as the executable's directory.
         # 4. What would be loaded: the process's own dynamic linker (its PT_INTERP, itself checked),
         #    in list mode (ld.so --list, as ldd uses), says where it would find every object the
         #    library pulls in; list mode runs none of their code, and every path must pass the checks.
@@ -37,6 +42,13 @@ module HkdfGuard
           # The kernel's own limit on symbolic links followed in one lookup.
           MAX_SYMBOLIC_LINKS = 40
           LISTING_TIMEOUT = 30
+          EXECUTABLE = "/proc/self/exe"
+          # $ORIGIN or ${ORIGIN}, as glibc reads them: the name ends at the first character that
+          # can't continue an identifier.
+          ORIGIN_TOKEN = /\$(?:ORIGIN(?![A-Za-z0-9_])|\{ORIGIN\})/
+          RPATH_LABEL = "This process's executable's DT_RPATH"
+          RPATH_REMEDY = "Run a Ruby built without DT_RPATH (or with DT_RUNPATH, which glibc doesn't search " \
+                         "for a loaded library's dependencies), or make it a location only root can modify."
           ENOENT = 2
           ENOTDIR = 20
           TRIPLETS = { "x86_64" => "x86_64-linux-gnu", "amd64" => "x86_64-linux-gnu", "x64" => "x86_64-linux-gnu",
@@ -51,10 +63,11 @@ module HkdfGuard
           def load
             chosen = choose_path(self.class.candidate_paths(@system.architecture), @system.method(:probe))
             path = resolve_trusted(chosen, :regular_file)
-            initial = @system.initial_environment
+            initial = startup_environment(@system.initial_environment)
             verify_environment(read_environment(@system.method(:env), initial)) do |location, type|
               resolve_trusted(location, type, allow_missing: true)
             end
+            verify_executable_search_path
             verify_before_loading(path, initial)
             handle = @system.open_library(path)
             begin
@@ -183,15 +196,35 @@ module HkdfGuard
               raise SecurityCheckError, "'#{candidate}' could not be read as a symbolic link."
           end
 
+          # The [name, value] entries of /proc/self/environ's block, each NAME=value and terminated by
+          # NUL. Anything else - no block, an empty entry, an entry with no name - is what's left when
+          # the block was overwritten (Process.setproctitle, $0 =) or couldn't be read, and refuses.
+          def startup_environment(block)
+            if block.nil?
+              raise SecurityCheckError,
+                    "Could not read the environment this process started with (/proc/self/environ), so where the " \
+                    "dynamic linker was told to load from can't be checked; refusing to load the HkdfGuard native " \
+                    "library."
+            end
+            return [] if block.empty?
+
+            entries = block.b.split("\0", -1)
+            return entries[0..-2].map { _1.split("=", 2) } if entries.last.empty? && entries[0..-2].all?(/\A[^=]+=/)
+
+            raise SecurityCheckError,
+                  "The environment this process started with (/proc/self/environ) doesn't read as NAME=value " \
+                  "entries; it was overwritten (by Process.setproctitle or $0 =, before the HkdfGuard gems were " \
+                  "required). Refusing to load the HkdfGuard native library: require it before changing the " \
+                  "process title."
+          end
+
           # Every value each dynamic-linker variable has had: in the environment the process started
-          # with (initial, /proc/self/environ's NUL-separated block, if it could be read) and in the
-          # current one. A value of one of these that isn't UTF-8 is refused rather than checked: a
-          # lossy decoding would name some other path.
+          # with (initial, startup_environment's entries) and in the current one. A value of one of these
+          # that isn't UTF-8 is refused rather than checked: a lossy decoding would name some other path.
           def read_environment(current, initial)
             values = VARIABLES.to_h { [_1, []] }
-            (initial&.b&.split("\0") || []).each do |entry|
-              name, value = entry.split("=", 2)
-              next if value.nil? || !values.key?(name)
+            initial.each do |name, value|
+              next unless values.key?(name)
 
               text = value.force_encoding(Encoding::UTF_8)
               unless text.valid_encoding?
@@ -241,14 +274,11 @@ module HkdfGuard
           # The environment the dynamic linker's list mode runs with: the LD_LIBRARY_PATH and
           # LD_PRELOAD the process started with - what dlopen uses - and nothing else. LD_AUDIT is left
           # out: an audit module is code the list run would execute. The last value of a repeated
-          # variable wins, as in the dynamic linker. Without /proc/self/environ, the current values.
-          def listing_environment(initial, current)
+          # variable wins, as in the dynamic linker. initial: startup_environment's entries.
+          def listing_environment(initial)
             names = [LIBRARY_PATH_VARIABLE, PRELOAD_VARIABLE]
-            return names.filter_map { |name| (value = current.call(name)) && [name, value] }.to_h if initial.nil?
-
-            initial.b.split("\0").each_with_object({}) do |entry, environment|
-              name, value = entry.split("=", 2)
-              next if value.nil? || !names.include?(name)
+            initial.each_with_object({}) do |(name, value), environment|
+              next unless names.include?(name)
 
               text = value.force_encoding(Encoding::UTF_8)
               unless text.valid_encoding?
@@ -281,9 +311,31 @@ module HkdfGuard
                     "This process's dynamic linker '#{interpreter}' is not trusted, so it can't be asked what " \
                     "'#{library}' would load: #{e.message}"
             end
-            output = @system.list_dependencies(trusted_interpreter, library,
-                                               listing_environment(initial, @system.method(:env)))
+            output = @system.list_dependencies(trusted_interpreter, library, listing_environment(initial))
             verify_listing(library, parse_listing(library, output))
+          end
+
+          # Requires every directory in the executable's DT_RPATH to pass the path checks, missing ones
+          # allowed: glibc searches them, before LD_LIBRARY_PATH, for everything the library pulls in,
+          # and for what that loads by name later. A DT_RUNPATH beside it makes glibc ignore it; a
+          # DT_RUNPATH alone isn't searched for a dlopened library's dependencies.
+          def verify_executable_search_path
+            begin
+              dynamic = Elf.read_dynamic(EXECUTABLE, reader(EXECUTABLE))
+            rescue SecurityCheckError, SystemCallError, IOError => e
+              raise SecurityCheckError, "Could not read this process's executable's library search path: #{e.message}"
+            end
+            rpath = dynamic[:rpath]
+            return if rpath.nil? || dynamic[:runpath]
+
+            rpath.split(":", -1).each do |entry|
+              raise untrusted_rpath(rpath, "an empty entry, which means the working directory") if entry.empty?
+
+              location = entry.gsub(ORIGIN_TOKEN) { executable_directory }
+              verify_location(RPATH_LABEL, rpath, location, :directory, RPATH_REMEDY) do |path, type|
+                resolve_trusted(path, type, allow_missing: true)
+              end
+            end
           end
 
           # Every file path in ld.so --list's output, in order. Its lines are "\tname => /path (0x...)",
@@ -390,7 +442,8 @@ module HkdfGuard
                   "dependencies are only trusted in locations only root can modify."
           end
 
-          def verify_location(variable, value, entry, type)
+          def verify_location(variable, value, entry, type,
+                              remedy = "Remove it from #{variable}, or make it a location only root can modify.")
             if entry.include?("$")
               raise untrusted(variable, value, "'#{entry}', which uses a dynamic string token ($ORIGIN, $LIB or " \
                                                "$PLATFORM) that can't be checked in advance")
@@ -405,10 +458,24 @@ module HkdfGuard
             rescue SecurityCheckError, SystemCallError, IOError => e
               raise SecurityCheckError,
                     "#{variable} ('#{value}') names '#{entry}', which the dynamic linker could load the HkdfGuard " \
-                    "native library's dependencies from: #{e.message} Remove it from #{variable}, or make it a " \
-                    "location only root can modify."
+                    "native library's dependencies from: #{e.message} #{remedy}"
             end
           end
+
+          # The directory holding the executable, what $ORIGIN means in its DT_RPATH.
+          def executable_directory
+            @executable_directory ||= begin
+              path = @system.read_link(EXECUTABLE)
+              unless path&.start_with?("/")
+                raise SecurityCheckError,
+                      "This process's executable's DT_RPATH uses $ORIGIN, but where the executable is can't be read " \
+                      "from #{EXECUTABLE}; refusing to load the HkdfGuard native library."
+              end
+              self.class.parent_of(path)
+            end
+          end
+
+          def untrusted_rpath(rpath, what) = untrusted(RPATH_LABEL, rpath, what)
 
           def untrusted(variable, value, what)
             SecurityCheckError.new("#{variable} ('#{value}') contains #{what}; the dynamic linker could load the " \

@@ -5,7 +5,8 @@ module HkdfGuard
     module Interop
       module Linux
         # Reads what the Linux loader needs from a 64-bit little-endian ELF file: its interpreter
-        # (PT_INTERP) and the names it depends on (DT_NEEDED). Every region read is bounded, and
+        # (PT_INTERP), the names it depends on (DT_NEEDED) and its library search paths (DT_RPATH,
+        # DT_RUNPATH). Every region read is bounded, and
         # anything malformed is refused rather than guessed at. read is (offset, count) -> exactly
         # count bytes, or nil when the file is shorter.
         module Elf
@@ -23,6 +24,8 @@ module HkdfGuard
           DT_NEEDED = 1
           DT_STRTAB = 5
           DT_STRSZ = 10
+          DT_RPATH = 15
+          DT_RUNPATH = 29
           INT64_MAX = (2**63) - 1
 
           module_function
@@ -53,24 +56,33 @@ module HkdfGuard
           end
 
           # The names in the file's DT_NEEDED entries, in order.
-          def read_needed(path, read)
-            loads, dynamic = segments(path, read)
-            return [] if dynamic.nil?
+          def read_needed(path, read) = read_dynamic(path, read)[:needed]
 
-            needed, string_table, string_size = dynamic_entries(path, read, dynamic)
-            return [] if needed.empty?
-            if string_table.nil? || string_size.nil?
+          # What the file's dynamic section names: needed (its DT_NEEDED names, in order), and rpath and
+          # runpath (its DT_RPATH and DT_RUNPATH, nil when it has none).
+          def read_dynamic(path, read)
+            loads, dynamic = segments(path, read)
+            return { needed: [], rpath: nil, runpath: nil } if dynamic.nil?
+
+            entries = dynamic_entries(path, read, dynamic)
+            names = entries[:needed] + entries.values_at(:rpath, :runpath).compact
+            return { needed: [], rpath: nil, runpath: nil } if names.empty?
+            if entries[:string_table].nil? || entries[:string_size].nil?
               raise malformed(path,
                               "it names dependencies but has no string table")
             end
 
-            strings = string_table_bytes(path, read, loads, string_table, string_size)
-            needed.map do |at|
-              ending = at < strings.bytesize ? strings.index("\0", at) : nil
-              raise malformed(path, "a dependency name runs past its string table") if ending.nil?
+            strings = string_table_bytes(path, read, loads, entries[:string_table], entries[:string_size])
+            name = ->(at) { at && string_at(path, strings, at) }
+            { needed: entries[:needed].map(&name), rpath: name.call(entries[:rpath]),
+              runpath: name.call(entries[:runpath]) }
+          end
 
-              strings.byteslice(at, ending - at).force_encoding(Encoding::UTF_8)
-            end
+          def string_at(path, strings, at)
+            ending = at < strings.bytesize ? strings.index("\0", at) : nil
+            raise malformed(path, "a dependency name runs past its string table") if ending.nil?
+
+            strings.byteslice(at, ending - at).force_encoding(Encoding::UTF_8)
           end
 
           # [[virtual address, file size, offset] per PT_LOAD], and [offset, size] of PT_DYNAMIC or nil.
@@ -95,19 +107,20 @@ module HkdfGuard
 
           def dynamic_entries(path, read, (offset, size))
             entries = region(path, read, offset, size - (size % DYNAMIC_ENTRY_SIZE), "dynamic segment")
-            needed = []
-            string_table = string_size = nil
+            found = { needed: [] }
             (entries.bytesize / DYNAMIC_ENTRY_SIZE).times do |i|
               tag, value = entries.unpack("q<Q<", offset: i * DYNAMIC_ENTRY_SIZE)
               break if tag == DT_NULL
 
               case tag
-              when DT_NEEDED then needed << value
-              when DT_STRTAB then string_table = value
-              when DT_STRSZ then string_size = value
+              when DT_NEEDED then found[:needed] << value
+              when DT_STRTAB then found[:string_table] = value
+              when DT_STRSZ then found[:string_size] = value
+              when DT_RPATH then found[:rpath] = value
+              when DT_RUNPATH then found[:runpath] = value
               end
             end
-            [needed, string_table, string_size]
+            found
           end
 
           # DT_STRTAB is a virtual address; the PT_LOAD segment containing it maps it to the file.
@@ -163,8 +176,8 @@ module HkdfGuard
             SecurityCheckError.new("'#{path}' is not a well-formed ELF shared object: #{reason}.")
           end
 
-          private_class_method :segments, :dynamic_entries, :string_table_bytes, :program_headers, :region, :to_offset,
-                               :to_size, :malformed
+          private_class_method :segments, :dynamic_entries, :string_table_bytes, :string_at, :program_headers, :region,
+                               :to_offset, :to_size, :malformed
         end
       end
     end

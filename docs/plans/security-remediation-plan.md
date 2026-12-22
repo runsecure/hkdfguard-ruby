@@ -111,7 +111,7 @@ in the message. If it does, file it upstream as well, and keep Ruby's wording ot
 request with a test per class, and a failed fetch logged with sensitive logging off contains no secret
 name.
 
-**Status (2026-12-22): done, not yet committed.** As built:
+**Status (2026-12-22): done, committed in `5a02a83`.** As built:
 - **Inspect audit.** Every cache and credential was built with planted secrets (a token, the identity
   header, another environment variable, a secret's name and value), used once so its token and value
   were cached, then searched with `inspect` and `to_s`, ignoring case. These leaked, and now show only
@@ -183,7 +183,7 @@ commit's own workflow), L25 (reproducibility shown in one environment).
 an extension, executable or unlisted dependency, two independent builds match, and the settings in L23
 are confirmed. Do this group before pushing the first `v*` tag.
 
-**Status (2026-12-22): code done, not yet committed; L23's settings still need action.** As built:
+**Status (2026-12-22): code done, committed in `89f141e`; L23's settings still need action.** As built:
 - **M3.** `push` takes the `gem push` runner and the versions lookup as arguments, so it's tested
   offline. On "Repushing ... not allowed" it returns `:already` only when RubyGems.org's `sha` for that
   version (ruby platform) equals the local file's SHA-256. A different digest, or no such version
@@ -257,7 +257,7 @@ M4 changes behaviour .NET shares: its `VaultClient.Requests.cs` makes the same c
 **Done when:** the M4 test from the findings passes, `"false"` raises for each switch, the header-trickle
 test finishes within the timeout plus a margin, and the generator's regeneration test passes.
 
-**Status (2026-12-22): done, not yet committed.** As built:
+**Status (2026-12-22): done, committed in `05fe12c`.** As built:
 - **M4.** `VaultClientOptions#redirect_hosts` (default `[]`) lists other origins, each
   `scheme://host[:port]` and nothing more; anything else raises `ArgumentError` when the client is
   made. A redirect may go to the configured address's origin (scheme, host and port, compared without
@@ -319,6 +319,57 @@ test finishes within the timeout plus a margin, and the generator's regeneration
 
 **Done when:** the M5 stub test passes and the Docker RPATH case is refused; the L8 `setfacl` case is
 refused in Docker; Windows CI is green with the L10 change.
+
+**Status (2026-12-22): done, not yet committed; L10 waits on a Windows CI run.** As built:
+- **M5.** `Elf.read_dynamic` reads DT_NEEDED, DT_RPATH and DT_RUNPATH; `read_needed` is built on it.
+  Before anything is listed or opened, `Loader#verify_executable_search_path` reads `/proc/self/exe`.
+  With DT_RPATH and no DT_RUNPATH, each entry must pass `resolve_trusted(dir, :directory,
+  allow_missing: true)`. `$ORIGIN` and `${ORIGIN}` are replaced with the directory
+  `readlink(/proc/self/exe)` names, and that path is checked like any other; if the link can't be read,
+  the load is refused. An empty entry (the working directory), a relative entry, and `$LIB` or
+  `$PLATFORM` are refused. Checked in Docker on `ruby:3.4`, whose Ruby has DT_RUNPATH
+  `/usr/local/lib`, using a copy given DT_RPATH with `patchelf --force-rpath`:
+  - `/home/tester/evil` (user-owned) is refused before anything is opened;
+  - `/work-missing/.build/lib` (missing, under root-only `/`) is accepted;
+  - `$ORIGIN/../../usr/local/lib` is accepted;
+  - `$ORIGIN/lib` on a copy in `/tmp` is refused.
+- **L7.** `Linux::System::STARTUP_ENVIRONMENT` reads `/proc/self/environ` when the gem is required.
+  `initial_environment` reads it again only if that failed. `Loader#startup_environment` refuses two
+  kinds of block:
+  - none at all, so there's no fallback to `ENV` any more;
+  - one that isn't NUL-terminated `NAME=value` entries, such as an empty entry, an entry with no name,
+    or a missing final NUL. That is what an overwritten block leaves.
+
+  `read_environment` and `listing_environment` take its entries. The README now says to require the
+  gems before changing the process title. I couldn't reproduce the overwrite with Ruby 3.4's
+  `Process.setproctitle` in Docker: `/proc/self/environ` still read correctly afterwards. So the
+  refusal is covered by unit tests only.
+- **L8.** `UnixSystem#status` on Linux reads `system.posix_acl_access` with `lgetxattr` (Fiddle), and
+  only when the group write bit is set: without it, the mask can't grant write.
+  - `PosixAcl.write_grants` parses the attribute into the `AclWriteGrant`s `UnixChecks` already checks
+    on macOS: named user and group entries whose own write bit and the mask's are both set. An
+    attribute it can't parse raises `IOError`.
+  - A missing attribute (ENODATA) or a file system without ACLs (EOPNOTSUPP) means the mode bits are
+    everything.
+  - The default ACL isn't read. It grants no write on the directory itself, and whatever is later
+    created under it is checked through its own access ACL.
+  - The refusal now reads "(remove it with chmod -a on macOS, setfacl -x on Linux)".
+  - Checked in Docker as a non-root user: a 0770 folder whose group is trusted passes. After
+    `setfacl -m u:65534:rwx` it's refused; on the old code that case was read. After
+    `setfacl -m m::rx` it passes again.
+- **L9.** `UnixSystem#open` tries the shared lock `LOCK_ATTEMPTS` (10) times, `LOCK_INTERVAL`
+  (0.05 s) apart, then raises the same `IOError` as before. A lock held for longer still refuses: that
+  keeps a cooperating writer's half-written file from being read, so the availability finding is
+  narrowed to a lock held past half a second.
+- **L10.** `OpenFile#read` keeps an empty buffer (and its capacity) instead of replacing it; a
+  non-empty one is zeroed first. Each `chunk[0, count]` String is zeroed after it is appended, and
+  `chunk` is zeroed in an `ensure`, so it is also wiped when `ReadFile` fails. This runs only on
+  Windows and hasn't been run yet. Tick L10 once the `windows-latest` CI job passes the securefile
+  suite.
+- Checks: each new test fails on the old code. Both gems are at 100% line and branch coverage
+  (native-interop 163 runs, securefile 61). The full `rake test` passes, and both gems pass on Linux
+  (`ruby:3.4`, as a non-root user). `posix_acl.rb` is a new file: the gemspec lists `git ls-files`, so it
+  is in a built gem only once committed.
 
 ---
 

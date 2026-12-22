@@ -12,6 +12,7 @@ end
 
 require_relative "secure_file/key_file_trust"
 require_relative "secure_file/unix_checks"
+require_relative "secure_file/posix_acl"
 require_relative "secure_file/windows_checks"
 require_relative "secure_file/unix_system"
 require_relative "secure_file/windows_system"

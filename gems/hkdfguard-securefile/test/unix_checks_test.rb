@@ -84,13 +84,15 @@ class UnixChecksTest < Minitest::Test
   def test_acl_grants
     set("/etc/hkdfguard", ROOT, ROOT, 0o755, :directory, [grant(false, APP)])
     untrusted("'/etc/hkdfguard' has an access control list entry that lets uid 1000 change it (remove it with " \
-              "chmod -a)")
+              "chmod -a on macOS, setfacl -x on Linux)")
     set("/etc/hkdfguard", ROOT, ROOT, 0o755)
     set(PATH, ROOT, ROOT, 0o644, :regular_file, [grant(true, APP)])
-    untrusted("'#{PATH}' has an access control list entry that lets group 1000 change it (remove it with chmod -a)")
+    untrusted("'#{PATH}' has an access control list entry that lets group 1000 change it (remove it with chmod -a " \
+              "on macOS, setfacl -x on Linux)")
     set(PATH, ROOT, ROOT, 0o644, :regular_file, [I::AclWriteGrant::UNKNOWN])
     untrusted("'#{PATH}' has an access control list entry that lets an unresolvable principal change it (remove " \
-              "it with chmod -a)", PATH, SF::KeyFileTrust.new(unix_user_ids: [0xFFFF_FFFF]))
+              "it with chmod -a on macOS, setfacl -x on Linux)", PATH,
+              SF::KeyFileTrust.new(unix_user_ids: [0xFFFF_FFFF]))
     trust = SF::KeyFileTrust.new(unix_user_ids: [DEPLOYER], unix_group_ids: [DEPLOYERS])
     set(PATH, ROOT, ROOT, 0o644, :regular_file, [grant(false, ROOT), grant(false, DEPLOYER), grant(true, DEPLOYERS)])
 

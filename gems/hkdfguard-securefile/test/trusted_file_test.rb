@@ -140,6 +140,39 @@ class TrustedFileTest < Minitest::Test
     end
   end
 
+  def test_a_lock_released_while_waiting_is_read
+    unix_system_only
+    path = write("busy.txt", "x")
+    sleeps = []
+    File.open(path, "r") do |writer|
+      writer.flock(File::LOCK_EX)
+      sleeper = lambda do |seconds|
+        sleeps << seconds
+        writer.flock(File::LOCK_UN) if sleeps.size == 3
+      end
+      file = SF::UnixSystem.new(sleeper: sleeper).open(path, "busy.txt")
+
+      assert_equal "x", file.read
+    ensure
+      file&.close
+    end
+
+    assert_equal [SF::UnixSystem::LOCK_INTERVAL] * 3, sleeps
+  end
+
+  def test_a_lock_held_past_every_attempt_is_refused
+    unix_system_only
+    path = write("held.txt", "x")
+    sleeps = []
+    File.open(path, "r") do |writer|
+      writer.flock(File::LOCK_EX)
+      system = SF::UnixSystem.new(sleeper: ->(seconds) { sleeps << seconds })
+
+      assert_raises(IOError) { system.open(path, "held.txt") }
+    end
+    assert_equal SF::UnixSystem::LOCK_ATTEMPTS - 1, sleeps.size
+  end
+
   def test_open_maps_errors
     unix_system_only
     system = SF::UnixSystem.new
@@ -179,6 +212,44 @@ class TrustedFileTest < Minitest::Test
     assert_equal [12], system.status(file).acl_write_grants.map(&:id)
     assert_nil system.status(File.join(@dir, "link")).acl_write_grants
     assert_equal file, system.read_link(File.join(@dir, "link"))
+  end
+
+  def test_on_linux_the_posix_acl_is_read_when_the_group_may_write
+    unix_system_only
+    acl = "#{[2, 2, 7, 65_534].pack('VvvV')}#{[0x10, 7, 0xFFFF_FFFF].pack('vvV')}"
+    asked = []
+    reader = Object.new
+    reader.define_singleton_method(:access_acl) { |path| (asked << path) && acl }
+    system = SF::UnixSystem.new(macos: false, linux: true, posix_acl_reader: reader)
+    shared = write("shared", "x", mode: 0o660)
+    private_file = write("private", "x", mode: 0o640)
+    File.symlink(shared, File.join(@dir, "link"))
+
+    assert_equal [I::AclWriteGrant.new(group: false, id: 65_534)], system.status(shared).acl_write_grants
+    assert_nil system.status(private_file).acl_write_grants
+    assert_nil system.status(File.join(@dir, "link")).acl_write_grants
+    assert_equal [shared], asked
+    assert_nil SF::UnixSystem.new(macos: false, linux: false, posix_acl_reader: reader).status(shared).acl_write_grants
+  end
+
+  def test_the_real_posix_acl_reader_on_linux
+    skip "Linux only" unless I::Platform.current == :linux
+    skip "setfacl isn't installed" unless system("command -v setfacl > /dev/null 2>&1")
+
+    folder = File.join(@dir, "shared")
+    Dir.mkdir(folder, 0o770)
+    File.chmod(0o770, folder)
+    file = write("shared/key", "x")
+    trust = SF::KeyFileTrust.new(unix_user_ids: [Process.euid], unix_group_ids: [File.stat(folder).gid])
+
+    assert_equal "x".b, TF.read(file, trust, 10)
+    system("setfacl", "-m", "u:65534:rwx", folder, exception: true)
+    error = assert_raises(HkdfGuard::UnauthorizedAccessError) { TF.read(file, trust, 10) }
+    assert_match(/'#{Regexp.escape(folder)}' has an access control list entry that lets uid 65534 change it/,
+                 error.message)
+    system("setfacl", "-m", "m::rx", folder, exception: true)
+
+    assert_equal "x".b, TF.read(file, trust, 10)
   end
 
   def test_the_real_acl_reader_on_macos

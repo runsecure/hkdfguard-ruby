@@ -251,25 +251,54 @@ class LinuxLoaderTest < Minitest::Test
 
   # Environment
 
+  def startup(block) = loader.startup_environment(block.b)
+
+  def test_startup_environment_reads_name_value_entries
+    assert_equal [%w[A 1], ["B", "x=y"], ["EMPTY", ""]], startup("A=1\0B=x=y\0EMPTY=\0")
+    assert_equal [], startup("")
+  end
+
+  def test_a_startup_environment_that_isnt_name_value_entries_is_refused
+    ["ruby: my title\0", "\0\0\0\0", "A=1\0\0B=2\0", "=x\0", "A=1", "A=1\0title"].each do |block|
+      refused(%r{\AThe environment this process started with \(/proc/self/environ\) doesn't read as NAME=value }) do
+        startup(block)
+      end
+    end
+  end
+
+  def test_an_unreadable_startup_environment_refuses_the_load
+    refused("Could not read the environment this process started with (/proc/self/environ), so where the dynamic " \
+            "linker was told to load from can't be checked; refusing to load the HkdfGuard native library.") do
+      loader.startup_environment(nil)
+    end
+    @system.initial = nil
+    @system.environment = {}
+
+    refused(/\ACould not read the environment this process started with/) { loader.load }
+    @system.initial = "ruby: a long process title".b
+
+    refused(/doesn't read as NAME=value entries/) { loader.load }
+  end
+
   def test_read_environment_merges_the_initial_and_current_values
-    initial = "LD_LIBRARY_PATH=/opt/a\0=x\0NOEQUALS\0LD_PRELOAD=/opt/p.so\0HOME=/root\0LD_LIBRARY_PATH=/opt/b".b
+    initial = startup("LD_LIBRARY_PATH=/opt/a\0LD_PRELOAD=/opt/p.so\0HOME=/root\0LD_LIBRARY_PATH=/opt/b\0")
     current = { "LD_LIBRARY_PATH" => "/opt/a", "LD_AUDIT" => "/opt/audit.so" }
 
     values = loader.read_environment(current.method(:[]), initial)
 
     assert_equal({ "LD_LIBRARY_PATH" => ["/opt/a", "/opt/b"], "LD_PRELOAD" => ["/opt/p.so"],
                    "LD_AUDIT" => ["/opt/audit.so"] }, values)
-    assert_equal({ "LD_LIBRARY_PATH" => [], "LD_PRELOAD" => [], "LD_AUDIT" => [] }, loader.read_environment(lambda { |_|
-    }, nil))
+    assert_equal({ "LD_LIBRARY_PATH" => [], "LD_PRELOAD" => [], "LD_AUDIT" => [] },
+                 loader.read_environment(->(_) {}, []))
   end
 
   def test_a_non_utf8_initial_value_is_refused
     refused(/\ALD_PRELOAD was set, when this process started, to a value that isn't valid UTF-8/) do
-      loader.read_environment(->(_) {}, "LD_PRELOAD=/opt/\xFF.so".b)
+      loader.read_environment(->(_) {}, startup("LD_PRELOAD=/opt/\xFF.so\0"))
     end
 
     assert_equal({ "LD_LIBRARY_PATH" => [], "LD_PRELOAD" => [], "LD_AUDIT" => [] },
-                 loader.read_environment(->(_) {}, "OTHER=\xFF".b))
+                 loader.read_environment(->(_) {}, startup("OTHER=\xFF\0")))
   end
 
   def env(**values)
@@ -320,14 +349,93 @@ class LinuxLoaderTest < Minitest::Test
   # Listing
 
   def test_listing_environment
-    initial = "LD_LIBRARY_PATH=/a\0LD_AUDIT=/x.so\0LD_PRELOAD=/p.so\0LD_LIBRARY_PATH=/b\0JUNK".b
+    initial = startup("LD_LIBRARY_PATH=/a\0LD_AUDIT=/x.so\0LD_PRELOAD=/p.so\0LD_LIBRARY_PATH=/b\0JUNK=1\0")
 
-    assert_equal({ "LD_LIBRARY_PATH" => "/b", "LD_PRELOAD" => "/p.so" }, loader.listing_environment(initial, ->(_) {}))
-    current = { "LD_PRELOAD" => "/c.so", "LD_AUDIT" => "/x.so" }
-
-    assert_equal({ "LD_PRELOAD" => "/c.so" }, loader.listing_environment(nil, current.method(:[])))
+    assert_equal({ "LD_LIBRARY_PATH" => "/b", "LD_PRELOAD" => "/p.so" }, loader.listing_environment(initial))
+    assert_equal({}, loader.listing_environment([]))
     refused(/\ALD_PRELOAD in this process's startup environment is not valid UTF-8/) do
-      loader.listing_environment("LD_PRELOAD=\xFF".b, ->(_) {})
+      loader.listing_environment(startup("LD_PRELOAD=\xFF\0"))
+    end
+  end
+
+  # The executable's DT_RPATH
+
+  def executable(rpath: nil, runpath: nil)
+    @system.files["/proc/self/exe"] = LinuxElfTest::Image.new(interpreter: INTERPRETER, needed: ["libc.so.6"],
+                                                              rpath: rpath, runpath: runpath).bytes
+  end
+
+  def test_a_user_writable_rpath_directory_refuses_before_anything_is_opened
+    executable(rpath: "/usr/lib:/home/eve/lib")
+    @system.statuses["/home"] = self.class.dir
+    @system.statuses["/home/eve"] = self.class.dir(1000)
+    opened = false
+    @system.define_singleton_method(:open_library) { |_| (opened = true) && :handle }
+
+    error = refused(%r{\AThis process's executable's DT_RPATH \('/usr/lib:/home/eve/lib'\) names '/home/eve/lib'}) do
+      loader.load
+    end
+
+    assert_match(/Run a Ruby built without DT_RPATH \(or with DT_RUNPATH/, error.message)
+    refute opened
+    assert_nil @system.listed
+  end
+
+  def test_an_rpath_of_trusted_or_missing_directories_loads
+    executable(rpath: "/usr/lib:/work/.build/ruby/lib")
+
+    assert_equal LIBRARY, loader.load.path
+  end
+
+  def test_a_runpath_beside_the_rpath_makes_glibc_ignore_it
+    executable(rpath: "/home/eve/lib", runpath: "/usr/lib")
+    @system.statuses["/home"] = self.class.dir
+    @system.statuses["/home/eve"] = self.class.dir(1000)
+
+    assert_equal LIBRARY, loader.load.path
+    executable(runpath: "/home/eve/lib")
+
+    assert_equal LIBRARY, loader.load.path
+  end
+
+  def test_origin_in_the_rpath_is_the_executables_directory
+    @system.links["/proc/self/exe"] = "/usr/bin/ruby"
+    @system.statuses["/usr/bin"] = self.class.dir
+    executable(rpath: "$ORIGIN/../lib:${ORIGIN}/../lib/x86_64-linux-gnu")
+
+    assert_equal LIBRARY, loader.load.path
+    @system.links["/proc/self/exe"] = "/home/eve/bin/ruby"
+    @system.statuses["/home"] = self.class.dir
+    @system.statuses["/home/eve"] = self.class.dir(1000)
+
+    refused(%r{\AThis process's executable's DT_RPATH \('\$ORIGIN/../lib:.*'\) names '/home/eve/bin/../lib'}) do
+      loader.load
+    end
+  end
+
+  def test_rpath_entries_that_cant_be_checked_are_refused
+    { ":/usr/lib" => "an empty entry, which means the working directory",
+      "/usr/$LIB" => "'/usr/$LIB', which uses a dynamic string token",
+      "$ORIGINAL/lib" => "'$ORIGINAL/lib', which uses a dynamic string token",
+      "lib" => "'lib', which is relative to the working directory" }.each do |rpath, why|
+      executable(rpath: rpath)
+      refused(/\AThis process's executable's DT_RPATH \('#{Regexp.escape(rpath)}'\) contains #{Regexp.escape(why)}/) do
+        loader.load
+      end
+    end
+    @system.links.delete("/proc/self/exe")
+    executable(rpath: "$ORIGIN/lib")
+
+    refused(/\AThis process's executable's DT_RPATH uses \$ORIGIN, but where the executable is can't be read/) do
+      loader.load
+    end
+  end
+
+  def test_an_unreadable_executable_refuses
+    @system.files["/proc/self/exe"] = "junk".b
+
+    refused(%r{\ACould not read this process's executable's library search path: '/proc/self/exe' is not}) do
+      loader.load
     end
   end
 
@@ -360,7 +468,7 @@ class LinuxLoaderTest < Minitest::Test
   def test_the_interpreter_must_be_readable_present_and_trusted
     @system.files["/proc/self/exe"] = "junk".b
     refused(%r{\ACould not read which dynamic linker this process runs under: '/proc/self/exe' is not a well-formed}) do
-      loader.load
+      loader.verify_before_loading(LIBRARY, [])
     end
 
     @system.files["/proc/self/exe"] = LinuxElfTest::Image.new(interpreter: nil, needed: []).bytes

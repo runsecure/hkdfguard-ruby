@@ -5,12 +5,12 @@ module HkdfGuard
     # Decides whether a file's path on Linux or macOS can be trusted: resolves it the way the kernel
     # would, from "/", checking everything it passes through. Every directory and the file itself must
     # be owned by root or a KeyFileTrust#unix_user_ids user, must not be writable by others, and may be
-    # writable by its group only if that is a KeyFileTrust#unix_group_ids group. On macOS an extended
-    # ACL counts too: an entry that lets anyone else change a file or directory refuses it, as the
-    # same grant in the mode bits would. A symbolic link is followed only if a trusted user owns it,
-    # and its target is then checked in turn - so macOS's root-owned /etc -> private/etc works, and a
-    # link anyone else made doesn't. Nothing under /tmp, /var/tmp or another world-writable directory
-    # passes, sticky or not.
+    # writable by its group only if that is a KeyFileTrust#unix_group_ids group. An extended ACL
+    # counts too (macOS's, and Linux's POSIX ACL): an entry that lets anyone else change a file or
+    # directory refuses it, as the same grant in the mode bits would. A symbolic link is followed
+    # only if a trusted user owns it, and its target is then checked in turn - so macOS's root-owned
+    # /etc -> private/etc works, and a link anyone else made doesn't. Nothing under /tmp, /var/tmp or
+    # another world-writable directory passes, sticky or not.
     #
     # The path is checked before it is opened, not through the opened descriptor. That is enough:
     # nobody untrusted can write to any directory on the resolved path, or to the file, so nobody
@@ -102,7 +102,7 @@ module HkdfGuard
           next if trusted_grant?(grant, trust)
 
           raise untrusted(path, "'#{candidate}' has an access control list entry that lets #{grant} change it " \
-                                "(remove it with chmod -a)")
+                                "(remove it with chmod -a on macOS, setfacl -x on Linux)")
         end
       end
       private_class_method :require_trusted

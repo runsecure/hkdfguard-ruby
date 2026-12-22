@@ -2,12 +2,23 @@
 
 module HkdfGuard
   module SecureFile
-    # The Linux and macOS calls TrustedFile makes: lstat (with the extended ACL's write grants on
-    # macOS, read by Native::Interop's macOS bindings), readlink, and an open that takes a shared lock.
+    # The Linux and macOS calls TrustedFile makes: lstat (with the extended ACL's write grants: on
+    # macOS read by Native::Interop's macOS bindings, on Linux the POSIX ACL's, read when the group
+    # write bit is set), readlink, and an open that takes a shared lock.
     class UnixSystem
-      def initialize(macos: Native::Interop::Platform.current == :mac_os, acl_reader: nil)
+      # How often, and how far apart in seconds, a shared lock is tried before the file is refused as
+      # in use. flock needs only a descriptor open for reading, so anyone who can read the file can
+      # hold an exclusive lock; a writer's lock is short, so a lock held past this is refused.
+      LOCK_ATTEMPTS = 10
+      LOCK_INTERVAL = 0.05
+
+      def initialize(macos: Native::Interop::Platform.current == :mac_os, acl_reader: nil,
+                     linux: Native::Interop::Platform.current == :linux, posix_acl_reader: nil, sleeper: method(:sleep))
         @macos = macos
         @acl_reader = acl_reader
+        @linux = linux
+        @posix_acl_reader = posix_acl_reader
+        @sleeper = sleeper
       end
 
       # path's FileStatus - of the path itself, never what a link points to - or nil when nothing is
@@ -15,8 +26,7 @@ module HkdfGuard
       # failure.
       def status(path)
         stat = File.lstat(path)
-        grants = @macos && !stat.symlink? ? acl_reader.acl_write_grants(path) : nil
-        Native::Interop::FileStatus.from_stat(stat, grants)
+        Native::Interop::FileStatus.from_stat(stat, write_grants(path, stat))
       rescue Errno::ENOENT, Errno::ENOTDIR
         nil
       rescue Errno::EACCES
@@ -33,12 +43,16 @@ module HkdfGuard
       end
 
       # Opens resolved - a path UnixChecks resolved, holding no symbolic link - for reading, with a
-      # shared lock: refused while another process holds an exclusive one (writing it), and while it
-      # is held no one can take an exclusive lock. path names the file in errors.
+      # shared lock: while another process holds an exclusive one (writing it), it is tried again
+      # LOCK_ATTEMPTS times, LOCK_INTERVAL apart, then refused; while it is held no one can take an
+      # exclusive lock. path names the file in errors.
       def open(resolved, path)
         file = File.new(resolved, File::RDONLY | File::NOFOLLOW | File::BINARY)
-        return file if file.flock(File::LOCK_SH | File::LOCK_NB)
+        LOCK_ATTEMPTS.times do |attempt|
+          return file if file.flock(File::LOCK_SH | File::LOCK_NB)
 
+          @sleeper.call(LOCK_INTERVAL) if attempt < LOCK_ATTEMPTS - 1
+        end
         file.close
         raise IOError, "The process cannot access the file '#{path}' because it is being used by another process."
       rescue Errno::ENOENT, Errno::ENOTDIR
@@ -49,7 +63,18 @@ module HkdfGuard
 
       private
 
+      # The extended ACL's write grants, nil where none are read. On Linux a named entry can only
+      # write when the mask, which the group bits show, has write; without it nothing is read.
+      def write_grants(path, stat)
+        return nil if stat.symlink?
+        return acl_reader.acl_write_grants(path) if @macos
+        return nil unless @linux && stat.mode.anybits?(0o020)
+
+        PosixAcl.write_grants(posix_acl_reader.access_acl(path), path)
+      end
+
       def acl_reader = @acl_reader ||= Native::Interop::MacOs::System.new
+      def posix_acl_reader = @posix_acl_reader ||= PosixAcl::Reader.new
     end
   end
 end

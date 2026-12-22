@@ -13,11 +13,14 @@ class LinuxElfTest < Minitest::Test
     BASE = 0x1000
 
     attr_accessor :interpreter, :needed, :header_patch, :string_table_address, :string_size, :extra_tags, :load,
-                  :dynamic_size
+                  :dynamic_size, :rpath, :runpath
 
-    def initialize(interpreter: "/lib64/ld-linux-x86-64.so.2", needed: ["libc.so.6", "libtss2-esys.so.0"])
+    def initialize(interpreter: "/lib64/ld-linux-x86-64.so.2", needed: ["libc.so.6", "libtss2-esys.so.0"], rpath: nil,
+                   runpath: nil)
       @interpreter = interpreter
       @needed = needed
+      @rpath = rpath
+      @runpath = runpath
       @load = true
       @extra_tags = []
     end
@@ -25,6 +28,7 @@ class LinuxElfTest < Minitest::Test
     def bytes
       strings = +"\0"
       offsets = needed.map { |name| strings.size.tap { strings << name << "\0" } }
+      path_tags = search_path_tags(strings)
       headers = []
       headers << :interp if interpreter
       headers << :load if load
@@ -34,7 +38,7 @@ class LinuxElfTest < Minitest::Test
       interp = interpreter ? "#{interpreter}\0".b : "".b
       strings_at = data_at + interp.bytesize
       dynamic_at = strings_at + strings.bytesize
-      tags = offsets.map { |o| [1, o] } + extra_tags +
+      tags = offsets.map { |o| [1, o] } + path_tags + extra_tags +
              [[5, string_table_address || (BASE + strings_at)], [10, string_size || strings.bytesize], [0, 0]]
       dynamic = tags.map { |tag, value| [tag, value].pack("q<Q<") }.join
       total = dynamic_at + dynamic.bytesize
@@ -54,6 +58,13 @@ class LinuxElfTest < Minitest::Test
 
     def segment(type, offset, address, size) = [type, 4, offset, address, address, size, size, 8].pack("V2Q<6")
 
+    # DT_RPATH and DT_RUNPATH entries for those set, their strings appended to strings.
+    def search_path_tags(strings)
+      { 15 => rpath, 29 => runpath }.filter_map do |tag, path|
+        path && [tag, strings.size.tap { strings << path << "\0" }]
+      end
+    end
+
     def reader
       (data = bytes) && ->(offset, count) { data.byteslice(offset, count)&.then { _1.bytesize == count ? _1 : nil } }
     end
@@ -71,6 +82,20 @@ class LinuxElfTest < Minitest::Test
     assert_equal ["libc.so.6", "libtss2-esys.so.0"], Elf.read_needed("/x", image.reader)
   end
 
+  def test_search_paths
+    image = Image.new(rpath: "/opt/a:$ORIGIN/../lib", runpath: "/opt/b")
+
+    assert_equal({ needed: ["libc.so.6", "libtss2-esys.so.0"], rpath: "/opt/a:$ORIGIN/../lib", runpath: "/opt/b" },
+                 Elf.read_dynamic("/x", image.reader))
+    assert_equal({ needed: [], rpath: "/opt/a", runpath: nil },
+                 Elf.read_dynamic("/x", Image.new(needed: [], rpath: "/opt/a").reader))
+    assert_equal({ needed: [], rpath: nil, runpath: nil }, Elf.read_dynamic("/x", Image.new(needed: []).reader))
+    bad = Image.new(needed: [], rpath: "/opt/a")
+    bad.string_size = 3
+
+    refused(bad, "a dependency name runs past its string table", :read_dynamic)
+  end
+
   def test_a_static_file_has_no_interpreter_and_nothing_needed
     image = Image.new(interpreter: nil, needed: [])
 
@@ -83,6 +108,7 @@ class LinuxElfTest < Minitest::Test
     image.header_patch = { 64 + 56 + 56 => [7].pack("V") } # the dynamic header becomes PT_TLS
 
     assert_empty Elf.read_needed("/x", image.reader)
+    assert_equal({ needed: [], rpath: nil, runpath: nil }, Elf.read_dynamic("/x", image.reader))
   end
 
   def test_the_dynamic_section_stops_at_dt_null

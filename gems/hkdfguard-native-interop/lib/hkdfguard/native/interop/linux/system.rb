@@ -45,11 +45,17 @@ module HkdfGuard
           end
 
           # /proc/self/environ: the environment the process started with, as the dynamic linker read it.
-          def initial_environment
-            File.binread("/proc/self/environ")
+          # Read when this file is required: the block can later be overwritten (Process.setproctitle,
+          # $0 =) or become unreadable (prctl(PR_SET_DUMPABLE, 0), a privilege drop).
+          def self.read_initial_environment
+            File.binread("/proc/self/environ").freeze
           rescue SystemCallError, IOError
             nil
           end
+          STARTUP_ENVIRONMENT = RUBY_PLATFORM.include?("linux") ? read_initial_environment : nil
+
+          # The block read when this file was required; if that failed, read now. nil when it can't be.
+          def initial_environment = STARTUP_ENVIRONMENT || self.class.read_initial_environment
 
           # Exactly count bytes at offset, or nil when the file is shorter.
           def read_at(path, offset, count)

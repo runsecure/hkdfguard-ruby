@@ -98,9 +98,13 @@ opened only by its absolute path, and only after `hkdfguard-native-interop` has 
   injecting `DYLD_*` variable, the HkdfGuard team's Developer ID signature and its revocation, version
   0.9.4 or later, and, once loaded, that the image dyld mapped is the file checked.
 - **Linux**: `libhkdfguard.so.1` in the multiarch directory or `/usr/lib64`. Root ownership of every
-  path walked, `LD_LIBRARY_PATH`/`LD_PRELOAD`/`LD_AUDIT` in the environment the process started with,
-  every object the dynamic linker would load (asked in list mode, which runs none of them), and after
-  loading, every object it did load.
+  path walked, `LD_LIBRARY_PATH`/`LD_PRELOAD`/`LD_AUDIT` in the environment the process started with
+  (`/proc/self/environ`, read when the gem is required; if it can't be read, or was overwritten, the
+  load is refused) and in the current one, the Ruby executable's `DT_RPATH` (searched before
+  `LD_LIBRARY_PATH`, so each of its directories must be root's too, `$ORIGIN` being the executable's
+  directory), every object the dynamic linker would load (asked in list mode, which runs none of them),
+  and after loading, every object it did load. Require the HkdfGuard gems before changing the process
+  title (`Process.setproctitle`, `$0 =`).
 - **Windows**: `%ProgramFiles%\HkdfGuard\v1\HkdfGuard.dll`, its ACLs, publisher signature, PE header
   and version, with imports from System32 only. The decision logic is tested on every OS, and the
   Windows system calls themselves (here, in `TrustedFile` and in `SessionMemory`) are tested on

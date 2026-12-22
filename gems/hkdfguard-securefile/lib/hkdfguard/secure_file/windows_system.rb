@@ -35,26 +35,45 @@ module HkdfGuard
         end
 
         # Up to length bytes into buffer, as IO#read(length, buffer) does: nil at the end of the file.
+        # An empty buffer is kept as it is, so the capacity the caller allocated is used and appending
+        # never moves the contents and leaves a copy behind. What passes through chunk, and the String
+        # each read is appended from, is zeroed whether the read succeeds or raises.
         def read(length, buffer)
-          buffer.replace("".b)
-          chunk = Fiddle::Pointer.malloc([length, 1].max, Fiddle::RUBY_FREE)
-          read = Fiddle::Pointer.malloc(4, Fiddle::RUBY_FREE)
-          while buffer.bytesize < length
-            wanted = length - buffer.bytesize
-            if @system.call("kernel32", "ReadFile", [P, P, U, P, P], I, @handle, chunk, wanted, read, nil).zero?
-              raise IOError, "Could not read the file (error #{Fiddle.win32_last_error})."
-            end
-
-            count = read[0, 4].unpack1("V")
-            break if count.zero?
-
-            buffer << chunk[0, count]
+          unless buffer.empty?
+            ArrayUtility.zero_memory(buffer)
+            buffer.clear
           end
-          chunk[0, length] = "\0" * length if length.positive?
+          size = [length, 1].max
+          chunk = Fiddle::Pointer.malloc(size, Fiddle::RUBY_FREE)
+          read = Fiddle::Pointer.malloc(4, Fiddle::RUBY_FREE)
+          begin
+            while buffer.bytesize < length
+              wanted = length - buffer.bytesize
+              if @system.call("kernel32", "ReadFile", [P, P, U, P, P], I, @handle, chunk, wanted, read, nil).zero?
+                raise IOError, "Could not read the file (error #{Fiddle.win32_last_error})."
+              end
+
+              count = read[0, 4].unpack1("V")
+              break if count.zero?
+
+              append(buffer, chunk, count)
+            end
+          ensure
+            chunk[0, size] = "\0" * size
+          end
           buffer.empty? && length.positive? ? nil : buffer
         end
 
         def close = @system.call("kernel32", "CloseHandle", [P], I, @handle)
+
+        private
+
+        def append(buffer, chunk, count)
+          piece = chunk[0, count]
+          buffer << piece
+        ensure
+          ArrayUtility.zero_memory(piece) if piece
+        end
       end
 
       def full_path(path)
