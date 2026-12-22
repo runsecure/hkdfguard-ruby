@@ -1,0 +1,256 @@
+# frozen_string_literal: true
+
+module HkdfGuard
+  module Options
+    module Certificate
+      # Loads the certificate CertificateOptions names, as a LoadedCertificate, once the options pass
+      # the validator: from a PKCS#12 or PEM file, or a certificate file whose key a Linux OpenSSL
+      # provider holds. Every file is read through SecureFile::TrustedFile, so one only administrators
+      # (and file_trust) could have written is refused; the key's password is decrypted from a protected
+      # cache only to open it, and wiped. The certificate must then have the pinned thumbprint, its
+      # private key when one is required, and be valid now.
+      class CertificateOptionsLoader
+        # Far more than any certificate chain or key file holds; a wrong path can't make a read run on.
+        MAX_FILE_BYTES = 1024 * 1024
+        CERTIFICATE_PEM = /-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----/m
+        ENCRYPTED_KEY_PEM = "-----BEGIN ENCRYPTED PRIVATE KEY-----"
+        STORES = { windows: "Windows certificate store", macos: "macOS keychain" }.freeze
+
+        # passwords: a protected cache (an Abstractions::ProtectedReadOnlyCache) holding the secret
+        # File.PasswordSecretName names; needed only for a key file with a password.
+        # clock: returns the time now; Time.now unless given.
+        # file_trust: who besides administrators may have written the files (a SecureFile::KeyFileTrust);
+        # administrators only unless given.
+        # platform: the operating system (Certificate.platform's values); this one unless given.
+        # validator: checks the options (#validate returning failures); a CertificateOptionsValidator for
+        # platform unless given.
+        # store_reader: for the Windows and macOS sources, called with the source (:windows or :macos),
+        # the store's name and its location, returning the store's certificates as LoadedCertificates.
+        # The Ruby port reads neither store itself (a store's key isn't one OpenSSL can use), so there is
+        # no default.
+        def initialize(passwords: nil, clock: nil, file_trust: nil, platform: Certificate.platform, validator: nil,
+                       store_reader: nil)
+          @passwords = passwords
+          @clock = clock || -> { Time.now }
+          @file_trust = file_trust || SecureFile::KeyFileTrust::ADMINISTRATORS_ONLY
+          @platform = platform
+          @validator = validator || CertificateOptionsValidator.new(platform: platform)
+          @store_reader = store_reader
+        end
+
+        # The certificate options names. Raises Options::ValidationError for options the validator
+        # refuses; KeyNotFoundError when the password source holds no secret by the password's name;
+        # CryptographicError for a file that can't be read as its format, a key that isn't the
+        # certificate's, or a certificate without the pinned thumbprint; InvalidOperationError for a
+        # certificate without its required private key or not valid now; and what TrustedFile raises for
+        # a file it refuses.
+        def load(options)
+          failures = @validator.validate(options)
+          raise ValidationError, failures unless failures.empty?
+
+          thumbprint = Thumbprints.normalize(options.thumbprint)
+          check(open_source(options, thumbprint), options, thumbprint)
+        end
+
+        private
+
+        def open_source(options, thumbprint)
+          required = options.require_private_key
+          if options.windows then from_store(:windows, options.windows, required, thumbprint)
+          elsif options.macos then from_store(:macos, options.macos, required, thumbprint)
+          elsif options.linux then from_provider(options.linux, required)
+          else
+            with_password(options.file, required) { |password| from_file(options.file, required, password) }
+          end
+        end
+
+        def check(loaded, options, thumbprint)
+          if thumbprint && !Thumbprints.matches?(loaded.certificate, thumbprint)
+            raise CryptographicError, "The certificate '#{loaded.subject}' (thumbprint #{loaded.thumbprint}) isn't " \
+                                      "the one Thumbprint pins (#{options.thumbprint})."
+          end
+          if options.require_private_key && !loaded.private_key?
+            raise InvalidOperationError, "The certificate '#{loaded.subject}' has no private key."
+          end
+          return loaded if valid_now?(loaded.certificate)
+
+          raise InvalidOperationError, "The certificate '#{loaded.subject}' is valid from #{utc(loaded.not_before)} " \
+                                       "to #{utc(loaded.not_after)}, not now."
+        end
+
+        # Yields the file's password as a String wiped once the block returns, or nil when it has none
+        # to read. A PKCS#12 file needs its password even for the certificate alone; a PEM certificate
+        # without its key needs none.
+        def with_password(file, require_private_key, &)
+          name = file.format == "Pkcs12" || require_private_key ? file.password_secret_name : nil
+          return yield nil if name.nil?
+
+          if @passwords.nil?
+            raise InvalidOperationError, "The certificate's key file has a password, but the loader was given no " \
+                                         "password source to read it from."
+          end
+          password = @passwords.decrypt_bytes(name)
+          raise KeyNotFoundError, "The password source holds no secret named '#{name}'." if password.nil?
+
+          begin
+            password.with_bytes(&)
+          ensure
+            password.close
+          end
+        end
+
+        def from_file(file, require_private_key, password)
+          return from_pkcs12(file.path, password) if file.format == "Pkcs12"
+
+          # The certificate holds nothing secret.
+          certificate, chain = certificates(read(file.path), file.path)
+          return LoadedCertificate.new(certificate, nil, chain) unless require_private_key
+
+          key = read(file.key_path) do |buffer|
+            buffer.with_bytes { |pem| pem_key(pem, file.key_path, file.password_secret_name && password) }
+          end
+          with_key(certificate, key, chain, "in '#{file.key_path}'")
+        end
+
+        def from_pkcs12(path, password)
+          read(path) do |contents|
+            store = contents.with_bytes { |der| OpenSSL::PKCS12.new(der, password || "") }
+            others = store.ca_certs || []
+            certificate = store.certificate || others.first
+            raise CryptographicError, "The PKCS#12 file '#{path}' holds no certificate." if certificate.nil?
+
+            LoadedCertificate.new(certificate, store.key, others.reject { |other| other.equal?(certificate) })
+          end
+        rescue OpenSSL::PKCS12::PKCS12Error => e
+          raise CryptographicError, pkcs12_problem(path, e.message)
+        end
+
+        def pkcs12_problem(path, message)
+          if message.match?(/unsupported/i)
+            return "The PKCS#12 file '#{path}' is encrypted with an algorithm OpenSSL 3 no longer supports by " \
+                   "default (RC2, as older exports use): export it again with AES-256 (openssl pkcs12 -export " \
+                   "-keypbe AES-256-CBC -certpbe AES-256-CBC ...)."
+          end
+
+          "The PKCS#12 file '#{path}' can't be read: its password is wrong, or it isn't a PKCS#12 file (#{message})."
+        end
+
+        # The key a PEM key file holds: encrypted when there is a password to open it with, as .NET's
+        # CreateFromEncryptedPem insists, and never prompted for.
+        def pem_key(pem, path, password)
+          if password && !pem.include?(ENCRYPTED_KEY_PEM)
+            raise CryptographicError, "The key file '#{path}' holds no ENCRYPTED PRIVATE KEY, but " \
+                                      "File.PasswordSecretName names a password for one."
+          end
+
+          OpenSSL::PKey.read(pem, password || "")
+        rescue OpenSSL::PKey::PKeyError => e
+          reason = password ? "its password is wrong, or it holds no private key" : "it holds no private key"
+          raise CryptographicError, "The key file '#{path}' can't be read: #{reason} (#{e.message})."
+        end
+
+        def from_provider(linux, require_private_key)
+          certificate, chain = certificates(read(linux.certificate_file), linux.certificate_file)
+          return LoadedCertificate.new(certificate, nil, chain) unless require_private_key
+          unless @platform == :linux
+            raise PlatformNotSupportedError, "An OpenSSL provider key can only be opened on Linux."
+          end
+
+          OpenSslProvider.ensure_loaded(linux.provider)
+          key = OpenSslProvider.usable(provider_key(linux))
+          loaded = with_key(certificate, key, chain, "Linux.KeyUri names")
+          prove_possession(loaded, linux.provider)
+        end
+
+        # Signs a random challenge with the key and checks it against the certificate, so a key the
+        # provider decodes but can't use (a TPM without the key's parent, a locked token) fails now,
+        # not at the first TLS handshake.
+        def prove_possession(loaded, provider)
+          challenge = Random.bytes(32)
+          signature = loaded.private_key.sign("SHA256", challenge)
+          return loaded if loaded.certificate.public_key.verify("SHA256", signature, challenge)
+
+          raise CryptographicError, "The OpenSSL provider '#{provider}' signed with a key that isn't the certificate's."
+        rescue OpenSSL::PKey::PKeyError => e
+          raise CryptographicError, "The OpenSSL provider '#{provider}' holds the key Linux.KeyUri names but can't " \
+                                    "sign with it (#{e.message})."
+        end
+
+        # The key through the provider's decoder: a pkcs11: URI as the PEM pkcs11-provider decodes, or
+        # the key file's contents.
+        def provider_key(linux)
+          uri = linux.key_uri
+          return OpenSSL::PKey.read(OpenSslProvider.pkcs11_uri_pem(uri), "") if uri.start_with?("pkcs11:")
+
+          read(uri.delete_prefix("file:")) { |buffer| buffer.with_bytes { |pem| OpenSSL::PKey.read(pem, "") } }
+        rescue OpenSSL::PKey::PKeyError => e
+          # The message leaves the URI out, which may name a PIN file.
+          raise CryptographicError, "The OpenSSL provider '#{linux.provider}' can't open the key Linux.KeyUri names " \
+                                    "(#{e.message})."
+        end
+
+        def with_key(certificate, key, chain, where)
+          unless certificate.check_private_key(key)
+            raise CryptographicError, "The key #{where} isn't the certificate's."
+          end
+
+          LoadedCertificate.new(certificate, key, chain)
+        end
+
+        # The certificate in data, PEM (with any chain after it) or DER.
+        def certificates(data, path)
+          blocks = data.scan(CERTIFICATE_PEM)
+          found = blocks.empty? ? [OpenSSL::X509::Certificate.new(data)] : blocks.map { OpenSSL::X509::Certificate.new(_1) }
+          [found.first, found.drop(1)]
+        rescue OpenSSL::X509::CertificateError => e
+          raise CryptographicError, "The file '#{path}' holds no certificate (#{e.message})."
+        end
+
+        # Chooses among the store's certificates with subject (and the pinned thumbprint): the one valid
+        # now, with a private key when one is required, that expires last.
+        def from_store(source, store, require_private_key, thumbprint)
+          subject = store.subject && DistinguishedName.parse(store.subject)
+          named = read_store(source, store).select do |candidate|
+            (subject.nil? || subject.matches?(DistinguishedName.of(candidate.certificate.subject))) &&
+              (thumbprint.nil? || Thumbprints.matches?(candidate.certificate, thumbprint))
+          end
+          chosen = named.select { |c| valid_now?(c.certificate) && (!require_private_key || c.private_key?) }
+                        .max_by(&:not_after)
+          chosen || raise(InvalidOperationError, store_problem(store, named.length, require_private_key, thumbprint))
+        end
+
+        def read_store(source, store)
+          if @store_reader.nil?
+            raise PlatformNotSupportedError,
+                  "The #{STORES.fetch(source)} can't be read by HkdfGuard for Ruby: OpenSSL can't use the key a " \
+                  "store holds. Export the certificate and its key to a PKCS#12 file and use File, or give the " \
+                  "loader a store_reader."
+          end
+
+          @store_reader.call(source, store.store_name, store.store_location)
+        end
+
+        def store_problem(store, count, require_private_key, thumbprint)
+          wanted = if store.subject.nil? then "whose thumbprint is #{thumbprint}"
+                   elsif thumbprint.nil? then "whose subject is '#{store.subject}'"
+                   else "whose subject is '#{store.subject}' and thumbprint #{thumbprint}"
+                   end
+          where = "#{store.store_location} #{store.store_name} store"
+          return "The #{where} holds no certificate #{wanted}." if count.zero?
+
+          "The #{where}'s #{count} certificate(s) #{wanted} are all " +
+            (require_private_key ? "expired, not yet valid, or without a private key." : "expired or not yet valid.")
+        end
+
+        def read(path, &) = SecureFile::TrustedFile.read(path, @file_trust, MAX_FILE_BYTES, &)
+
+        def valid_now?(certificate)
+          now = @clock.call
+          now.between?(certificate.not_before, certificate.not_after)
+        end
+
+        def utc(time) = time.utc.strftime("%Y-%m-%d %H:%M:%SZ")
+      end
+    end
+  end
+end

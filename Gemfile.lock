@@ -1,9 +1,10 @@
 PATH
-  remote: gems/hkdfguard-cache-googlesecretmanager
+  remote: gems/hkdfguard-options-certificate
   specs:
-    hkdfguard-cache-googlesecretmanager (0.9.4)
+    hkdfguard-options-certificate (0.9.4)
       hkdfguard-abstractions (= 0.9.4)
-      hkdfguard-cache (= 0.9.4)
+      hkdfguard-options (= 0.9.4)
+      hkdfguard-securefile (= 0.9.4)
 
 PATH
   remote: gems/hkdfguard-abstractions
@@ -24,6 +25,13 @@ PATH
   remote: gems/hkdfguard-cache-azurekeyvault
   specs:
     hkdfguard-cache-azurekeyvault (0.9.4)
+      hkdfguard-abstractions (= 0.9.4)
+      hkdfguard-cache (= 0.9.4)
+
+PATH
+  remote: gems/hkdfguard-cache-googlesecretmanager
+  specs:
+    hkdfguard-cache-googlesecretmanager (0.9.4)
       hkdfguard-abstractions (= 0.9.4)
       hkdfguard-cache (= 0.9.4)
 
@@ -80,6 +88,13 @@ PATH
     hkdfguard-encryptedconfiguration (0.9.4)
       hkdfguard-abstractions (= 0.9.4)
       hkdfguard-dataencryptionkey (= 0.9.4)
+      hkdfguard-diagnostics (= 0.9.4)
+
+PATH
+  remote: gems/hkdfguard-integration-configurationresolver
+  specs:
+    hkdfguard-integration-configurationresolver (0.9.4)
+      hkdfguard-abstractions (= 0.9.4)
       hkdfguard-diagnostics (= 0.9.4)
 
 PATH
@@ -238,10 +253,12 @@ DEPENDENCIES
   hkdfguard-dataencryptionkey!
   hkdfguard-diagnostics!
   hkdfguard-encryptedconfiguration!
+  hkdfguard-integration-configurationresolver!
   hkdfguard-integration-hashicorpvault!
   hkdfguard-native!
   hkdfguard-native-interop!
   hkdfguard-options!
+  hkdfguard-options-certificate!
   hkdfguard-securefile!
   minitest (~> 5.25)
   rake (~> 13.2)

@@ -24,6 +24,8 @@ A Ruby port of the HkdfGuard libraries (everything in `hkdfguard-dotnet` except 
 | `hkdfguard-cache-awssecretsmanager` | `AwsSecretsManagerSecretCache`: a read-only cache over AWS Secrets Manager, using the AWS SDK |
 | `hkdfguard-cache-azurekeyvault` | `AzureKeyVaultSecretCache`: a read-only cache over an Azure Key Vault, using its REST API, with `AzureCliCredential` and `ManagedIdentityCredential` |
 | `hkdfguard-cache-googlesecretmanager` | `GoogleSecretManagerSecretCache`: a read-only cache over Google Cloud Secret Manager, using its REST API |
+| `hkdfguard-integration-configurationresolver` | `ConfigurationItemResolver` and its value providers, `ProtectedCacheValueProvider`, and `ResolvingProtectedCacheCollection`: resolves `${name}` items in templates from protected caches, writing values straight into a `SecretBuffer` |
+| `hkdfguard-options-certificate` | `CertificateOptions`, their validator, and `CertificateOptionsLoader`: a TLS certificate from a PKCS#12 or PEM file, or with a key a Linux OpenSSL provider (`tpm2`, `pkcs11`) holds, optionally pinned by thumbprint |
 | `hkdfguard` | A meta-gem that requires the core gems (diagnostics through native). Add the others as needed |
 
 ## Development
@@ -60,6 +62,20 @@ secret to read; none of them list, write or delete secrets:
 
 A `*_SECRET_JSON` variable holds the JSON object the secret is expected to contain. When it is set, the
 tests also compare the whole value and each key (`name#key`) with it.
+
+The certificate loader's Linux provider path also has tests against a real provider, skipped unless
+`HKDFGUARD_TEST_PROVIDER_CERTIFICATE` (the certificate file) and `HKDFGUARD_TEST_PROVIDER_KEY_URI` (a TSS2
+PRIVATE KEY file, or a `pkcs11:` URI) are set; `HKDFGUARD_TEST_PROVIDER` names the provider (`tpm2` by
+default). They load the certificate, sign with its key and serve a TLS handshake with it. A software TPM
+is enough:
+
+```sh
+swtpm socket --tpm2 --tpmstate dir=$HOME/swtpm --server type=tcp,port=2321 --ctrl type=tcp,port=2322 \
+  --flags not-need-init,startup-clear --daemon
+export TPM2OPENSSL_TCTI="swtpm:host=127.0.0.1,port=2321"
+openssl genpkey -provider tpm2 -provider base -algorithm EC -pkeyopt group:P-256 -out key.pem
+openssl req -provider tpm2 -provider default -new -x509 -key key.pem -subj "/CN=tpm.example" -out cert.pem
+```
 
 Integration tests run against the installed native library and a provisioned test service. Set
 `HKDFGUARD_TEST_SERVICE` to choose the service. If no provisioned service is found, the tests are skipped.

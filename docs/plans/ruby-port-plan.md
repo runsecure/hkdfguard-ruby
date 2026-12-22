@@ -235,7 +235,8 @@ store deferred — see §6).
   the Hardened Runtime (Homebrew, rbenv, asdf). Expected; documented.
 - **Certificates from the macOS keychain / Windows store** have a non-exportable key that OpenSSL
   can't use for TLS. Proposed: certificate-only, or unsupported, in 1.0.
-- **`OpenSSL::Provider` / key from a URI** needs openssl gem ≥ 3.2; to verify on Linux with tpm2.
+- **`OpenSSL::Provider` / key from a URI** needs openssl gem ≥ 3.2. Verified on Linux with a software
+  TPM (Phase 6); a key is read only from a file or `pkcs11:` URI, not a `handle:`.
 - **README discrepancy** in .NET: remote caches *do* remember misses (30 s, 1,024 names); Ruby
   follows the code. Worth fixing upstream.
 
@@ -347,7 +348,44 @@ Differences from .NET:
 - What can't be wiped are the buffers below the capture: Net::HTTP's and OpenSSL's.
 - TLS 1.2 is the minimum, as in .NET and the AWS SDK.
 
+### Done: Phase 6 (2026-12-22)
+
+Gems: `hkdfguard-integration-configurationresolver` and `hkdfguard-options-certificate`. All 18 gems are
+at 100% line and branch coverage, and RuboCop is clean.
+
+| Part | Verified by |
+|---|---|
+| Resolver | Ported tests for the token, reader (keys from text, IO with each BOM, several texts), resolver (escapes, nesting to the maximum depth, cycles, unresolvable items kept or refused, a destination too small, a provider reporting more than it wrote, wiping on failure) and value providers. The .NET whitespace set and its U+FFFD replacement of invalid UTF-8 are matched. |
+| Resolving collection | Templates resolved on first lookup and cached encrypted; invalidation when a source or template changes; the generation guards; spec v1 §6 (a value holding an escaped start sequence is refused) and the §7.6 case; growth up to `max_resolved_length`; telemetry. |
+| Certificate options | The .NET validator and loader tests, ported: every validation message; PKCS#12 and PEM (encrypted and, when allowed, plain keys) read through `TrustedFile`; the password read from a protected cache and closed; thumbprint pins (SHA-1 and SHA-256); validity; store selection through an injected store reader; untrusted files refused. Distinguished names are parsed, decoded from a certificate (every string type) and compared as the Python port does. |
+| Linux provider | Docker (`ruby:3.4`, OpenSSL 3.5) with a software TPM (`swtpm` and `tpm2-openssl`): a TSS2 key loaded through `tpm2`, a signature checked against the certificate, and a TLS 1.3 handshake served with the TPM's key. |
+| Linux | Docker: both gems' tests, plus `options` and `securefile`, as an ordinary user. |
+
+Differences from .NET:
+- No async APIs. `ProtectedCacheValueProvider#prefetch` is synchronous.
+- **Resolver:** values are written straight into a caller's `SecretBuffer` at an offset (.NET's
+  `Span<byte>`), never as Strings. `ResolvingProtectedCacheCollection` caches resolved values in its own
+  encrypted store, whose lookup records one extra DECRYPT span below the collection's.
+- **Certificates:**
+  - The loader returns a `LoadedCertificate` (certificate, `OpenSSL::PKey`, chain) with
+    `configure(ssl_context)`, not an `X509Certificate2`.
+  - The Windows store and macOS keychain sources validate, and the store selection logic (subject,
+    thumbprint, validity, key, latest expiry) is ported, but the certificates come from a caller's
+    `store_reader`. Without one the loader raises `PlatformNotSupportedError`: a store's key isn't one
+    OpenSSL can use (§6).
+  - A Linux key is read only through a provider's decoder: a TSS2 PRIVATE KEY file or a `pkcs11:` URI.
+    A `handle:` URI is refused by the validator on Linux, as is a `pkcs11:` URI with a `pin-value`,
+    as the Python port refuses them.
+  - The openssl gem checks a key is private through `EC#private?` / `RSA#private?`, which copy the key
+    into a legacy `EC_KEY`/`RSA` and fail for a provider's key. The loader gives that key its own
+    `private?` and then proves possession by signing a random challenge, so a key the provider can't use
+    fails at load time.
+  - A PEM key with a password configured must be an `ENCRYPTED PRIVATE KEY`, as .NET's
+    `CreateFromEncryptedPem` requires; no key is ever prompted for. A legacy (RC2) PKCS#12 file is
+    refused with how to export it again with AES-256.
+
 ### Next
 
-Phase 6 (templates and certificates). Run the real-store tests once against each cloud before 1.0.
-Before 1.0, also add a Windows CI runner to verify both Windows system layers.
+Phase 7 (interop, docs, release). Before 1.0: run the real-store tests once against each cloud, add a
+Windows CI runner to verify both Windows system layers, and decide whether the Windows store and macOS
+keychain sources stay caller-supplied.
