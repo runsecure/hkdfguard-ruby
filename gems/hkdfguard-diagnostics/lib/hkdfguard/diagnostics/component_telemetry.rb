@@ -68,12 +68,15 @@ module HkdfGuard
       end
 
       # Adds a hkdfguard.sensitive_operation event to span, tagged with operation_name and details,
-      # when the flag is on. Pass metadata only.
+      # when the flag is on. Pass metadata only. Details that cost something to work out (a
+      # plaintext's length, say) go in the block, which runs only when the event is added and
+      # returns more of them.
       def log_sensitive_operation(span, operation_name, details = {})
         return if span.nil? || !enable_sensitive_logging
 
         attributes = { AttributeNames::OPERATION_NAME => operation_name }
         details.each { |key, value| attributes[key] = value }
+        yield.each { |key, value| attributes[key] = value } if block_given?
         span.add_event(EventNames::SENSITIVE_OPERATION, attributes: attributes)
       end
     end

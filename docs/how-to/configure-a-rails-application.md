@@ -29,7 +29,7 @@ require "hkdfguard"
 require "hkdfguard/options"
 require "hkdfguard/encrypted_configuration"
 
-options = HkdfGuard::Options::HkdfGuardOptions.from_h(Rails.application.config_for(:hkdfguard)).validate!
+options = HkdfGuard::Options::HkdfGuardOptions.from_h(Rails.application.config_for(:hkdfguard), strict: true).validate!
 
 HKDFGUARD_RING = options.apply_to(HkdfGuard::DataEncryptionKey::KeyRingBuilder.new)
                         .with_crypto_provider_factory(HkdfGuard::Native::NativeCryptoProviderFactory.new)
@@ -72,8 +72,10 @@ database password is better given to the adapter in code than written into `data
 ## Forking servers
 
 A ring's ephemeral key rotation runs on a thread, and threads don't survive a `fork`; nor does the
-native library promise that key handles opened in one process work in its children. With Puma in
-cluster mode (or Unicorn), build the ring in each worker, after the fork:
+native library promise that key handles opened in one process work in its children. A ring built
+before a fork refuses to encrypt in the child (`HkdfGuard::InvalidOperationError`), and so does a
+managed key: each process would count the key's encryptions separately. Decryption still works.
+With Puma in cluster mode (or Unicorn), build the ring in each worker, after the fork:
 
 ```ruby
 # config/initializers/hkdfguard.rb
@@ -82,7 +84,8 @@ module HkdfGuardSetup
     attr_reader :ring, :secrets
 
     def build!
-      options = HkdfGuard::Options::HkdfGuardOptions.from_h(Rails.application.config_for(:hkdfguard)).validate!
+      config = Rails.application.config_for(:hkdfguard)
+      options = HkdfGuard::Options::HkdfGuardOptions.from_h(config, strict: true).validate!
       @ring = options.apply_to(HkdfGuard::DataEncryptionKey::KeyRingBuilder.new)
                      .with_crypto_provider_factory(HkdfGuard::Native::NativeCryptoProviderFactory.new)
                      .build
@@ -96,8 +99,12 @@ end
 on_worker_boot { HkdfGuardSetup.build! }
 ```
 
-Validating the settings in the master too (`from_h(...).validate!` without building) still fails a
-bad deployment at boot.
+Validating the settings in the master too (`from_h(..., strict: true).validate!` without building)
+still fails a bad deployment at boot.
+
+`strict: true` refuses a key `from_h` doesn't know, such as a misspelled `EphemeralKeyStorag`, which
+would otherwise leave that setting at its default. Without it, `from_h` ignores such keys, as .NET's
+binder does, after a warning (through `logger:`, or to standard error).
 
 ## Development
 

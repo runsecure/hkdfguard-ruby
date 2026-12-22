@@ -19,11 +19,14 @@ module HkdfGuard
           new(algorithm, SecretBuffer.random(AeadSession::KEY_LENGTH), EncryptionBudget.new, logger: logger)
         end
 
-        # Tests only: a provider over a given DEK (a SecretBuffer it takes), as a key file's provider
-        # would be, so a test can read what a pipeline protector wrote.
+        # Tests and the compatibility corpus only: a provider over a given DEK (a SecretBuffer it
+        # takes), as a key file's provider would be, so a test can read what a pipeline protector
+        # wrote. Private, as PipelineDataProtector.with_dek is: a caller-chosen DEK or nonce source
+        # is never part of the public API.
         def self.from_dek(algorithm, dek, budget: EncryptionBudget.new, nonce_source: AeadSession::RANDOM_NONCE)
           new(algorithm, dek, budget, nonce_source: nonce_source)
         end
+        private_class_method :from_dek
 
         def initialize(algorithm, dek, budget, logger: nil, nonce_source: AeadSession::RANDOM_NONCE)
           @algorithm = Abstractions::AeadAlgorithm.coerce(algorithm)
@@ -34,9 +37,6 @@ module HkdfGuard
 
         # Encryptions performed under this key so far.
         def encryption_count = @budget.count
-
-        # The session, for tests; nil once closed.
-        attr_reader :session
 
         # The value form of plaintext (wiped) with aad. Raises ObjectDisposedError once closed (the
         # plaintext still wiped), EncryptionLimitReachedError at the budget's limit.
@@ -71,6 +71,11 @@ module HkdfGuard
         def closed? = @session.nil?
 
         def inspect = "#<#{self.class.name} #{algorithm.name}#{' closed' if closed?}>"
+
+        private
+
+        # The session, for tests; nil once closed.
+        attr_reader :session
       end
     end
   end

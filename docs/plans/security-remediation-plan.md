@@ -320,7 +320,7 @@ test finishes within the timeout plus a margin, and the generator's regeneration
 **Done when:** the M5 stub test passes and the Docker RPATH case is refused; the L8 `setfacl` case is
 refused in Docker; Windows CI is green with the L10 change.
 
-**Status (2026-12-22): done, not yet committed; L10 waits on a Windows CI run.** As built:
+**Status (2026-12-22): done, committed in `7974f9e`; L10 waits on a Windows CI run.** As built:
 - **M5.** `Elf.read_dynamic` reads DT_NEEDED, DT_RPATH and DT_RUNPATH; `read_needed` is built on it.
   Before anything is listed or opened, `Loader#verify_executable_search_path` reads `/proc/self/exe`.
   With DT_RPATH and no DT_RUNPATH, each entry must pass `resolve_trusted(dir, :directory,
@@ -392,16 +392,56 @@ wipe on early failure), L3 (`Plaintext.bytesize` makes an unwiped UTF-8 copy), L
   `KeyRing#current` and managed `encrypt` raise `InvalidOperationError`, saying to build the ring after
   fork. Decrypt stays allowed.
 
-**Decision needed:**
-- L5: .NET's binder also ignores unknown keys. Should strict be the default in Ruby (safer, but a parity
-  difference), or opt-in (parity, with the warning)? The recommendation is opt-in plus the warning, with
-  strict in every example.
-- L6: refuse after fork, or restart rotation in the child? Refusing is simpler and can't silently share
-  an encryption budget. The recommendation is to refuse.
+**Decided (2026-12-22):** L5 strict is opt-in, with a warning, and strict in every example; L6 refuses
+after a fork (see Decisions, rows 3 and 4).
 
 **Done when:** `buffer.dup` raises; an invalid UTF-16LE String is zeroed after a failed encrypt; a UTF-16
 encrypt with sensitive logging off transcodes once; a misspelled key raises under strict; encrypting in a
 forked child raises.
+
+**Status (2026-12-22): done, not yet committed.** As built:
+- **L1.** `SecretBuffer#initialize_copy` raises `TypeError`, so `dup` and `clone` are refused. A per-buffer
+  Mutex covers `read`, `write`, `truncate`, `wipe` and `close`; a test shows `close` waiting for a read
+  that is in progress. `#pointer`, for a native call, stays the caller's to serialise. On a managed
+  protector, encrypt took about 8 µs for a String and 9 µs for a `SecretBuffer` before, and 7 µs and
+  9 µs after, so the lock costs nothing measurable.
+- **L2 and L3.** `ComponentTelemetry#log_sensitive_operation` takes a block for details that cost
+  something to work out, and runs it only when the event is added. `PipelineDataProtector`,
+  `DataProtector` and `DataEncryptionKey` pass the plaintext length that way, so with sensitive logging
+  off a UTF-16 plaintext is converted once, inside `Plaintext.consume`.
+  - `Plaintext.bytesize` wipes the copy it converts.
+  - A conversion error becomes `ArgumentError` naming only the encoding, raised with `cause: nil`.
+    Ruby's own error quotes the bytes it stopped at, and a span records the message and its cause.
+  - `PipelineDataProtector#encrypt` wipes the plaintext on a failure before `consume`.
+  - The native provider and `ProtectedCache` already computed the length only where it's needed, and
+    wipe on failure.
+- **L4.** `InMemoryCryptoProvider.from_dek` is a `private_class_method`, and `#session` and
+  `AeadSession#key` are private. Tests and `test/support/secrets.rb` use `send`.
+- **L5.** `HkdfGuardOptions.from_h(hash, strict: false, logger: nil)` collects unknown keys by their
+  configuration path (`KeyFiles:1:Pth`).
+  - With `strict`, it raises `ArgumentError` naming them.
+  - Without it, it ignores them after a warning: through `logger` as `Diagnostics::Log` event 100
+    (`unknown_options_ignored`, Ruby only, since .NET has no such event), or `Kernel#warn`.
+  - Bare pairs (`from_h(service_name: "svc")`), which Ruby now passes as keywords, still work. Passing
+    both a Hash and bare pairs raises.
+  - The Rails how-to uses `strict: true` throughout.
+- **L6.** `EncryptionBudget` and `KeyRing` record `Process.pid` when built.
+  - `EncryptionBudget#consume` raises `InvalidOperationError` in another process. That covers every
+    managed encrypt, including `PipelineDataProtector`.
+  - `KeyRing#current` raises in another process. That covers rings of native keys, whose budget is the
+    native library's.
+  - Decryption and `get` still work.
+  - Tested by stubbing `Process.pid`, and with a real `fork`: the child decrypts, and its encrypt
+    raises.
+- **Found on the way: a test class that couldn't fail.** `HkdfGuardOptionsTest` defined a helper named
+  `failures`, which replaced `Minitest::Test#failures`, where Minitest records a test's errors and
+  failed assertions. Every error and failed assertion in that class went into the helper's return
+  value, so the class always passed. Renamed to `validation_failures`, it showed only the two failures
+  this group's change had caused (since fixed), so nothing older was hidden. `test/support/helper.rb`
+  now raises when any test class defines one of Minitest's result methods. Nothing else in the repo
+  did.
+- Checks: each new test fails on the old code. The five changed gems are at 100% line and branch
+  coverage. The full `rake test` passes, and RuboCop is clean.
 
 ---
 

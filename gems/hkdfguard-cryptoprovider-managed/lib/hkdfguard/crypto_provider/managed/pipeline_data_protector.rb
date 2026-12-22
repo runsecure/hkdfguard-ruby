@@ -78,9 +78,8 @@ module HkdfGuard
         def encrypt(plaintext, secret_identifier)
           Telemetry::DATA_PROTECTION.in_span(Names::PROTECTOR_ENCRYPT) do |span|
             Telemetry::DATA_PROTECTION.log_sensitive_operation(
-              span, Names::PROTECTOR_ENCRYPT,
-              Attributes::NAME => secret_identifier.to_s, Attributes::PLAINTEXT_LENGTH => Plaintext.bytesize(plaintext)
-            )
+              span, Names::PROTECTOR_ENCRYPT, Attributes::NAME => secret_identifier.to_s
+            ) { { Attributes::PLAINTEXT_LENGTH => Plaintext.bytesize(plaintext) } }
             Plaintext.consume(plaintext) do |bytes|
               session = current_session
               aad = Abstractions::ProtectedConfigurationPurpose.aad_for(secret_identifier)
@@ -90,6 +89,11 @@ module HkdfGuard
               @format_provider.format(@key_version, value)
             end
           end
+        rescue StandardError
+          # consume wipes on every path it reaches; this covers a failure before it (the length, the
+          # tracer).
+          Plaintext.wipe(plaintext)
+          raise
         end
 
         # The text in encrypted, bound to secret_identifier, as a UTF-8 String the caller should wipe.

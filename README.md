@@ -212,6 +212,11 @@ By design, besides the above:
 - The Vault client follows a redirect only to its address's own scheme, host and port, or to an origin
   in `redirect_hosts`; .NET follows one to any host. Its switches must be `true` or `false`, and
   `request_timeout` also bounds reading the response's headers, which are capped at 64 KiB.
+- `HkdfGuardOptions.from_h(hash, strict: true)` refuses keys it doesn't know. Without `strict`, it
+  ignores them as .NET's binder does, but warns (through `logger:`, or to standard error).
+- A key ring, or a managed key, built before a `fork` refuses to encrypt in the child
+  (`InvalidOperationError`); decryption still works. Build them after forking.
+- A `SecretBuffer` can't be `dup`ed or `clone`d, and its reads, writes and `close` are serialised.
 
 The full list, phase by phase, is in the [plan](docs/plans/ruby-port-plan.md#7-progress).
 

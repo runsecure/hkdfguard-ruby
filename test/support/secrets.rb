@@ -20,7 +20,7 @@ module HkdfGuardTest
     end
 
     def key(algorithm = A::AeadAlgorithm::AES_256_GCM, dek = HkdfGuard::SecretBuffer.random(32))
-      D::DataEncryptionKey.new(M::InMemoryCryptoProvider.from_dek(algorithm, dek))
+      D::DataEncryptionKey.new(M::InMemoryCryptoProvider.send(:from_dek, algorithm, dek))
     end
 
     # The stored form of plaintext under the ring's key at version (its current one by default),

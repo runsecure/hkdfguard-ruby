@@ -34,6 +34,17 @@ class LogTest < Minitest::Test
     assert_equal "HkdfGuard", logger.entries[0].progname
   end
 
+  def test_ruby_only_events_start_at_one_hundred
+    logger = HkdfGuardTest::RecordingLogger.new
+    Log.unknown_options_ignored(logger, "EphemeralKeyStorag, KeyFiles:0:Pth")
+
+    assert_equal [100], logger.event_ids
+    assert_equal Logger::WARN, logger.entries[0].severity
+    assert_equal :unknown_options_ignored, logger.entries[0].message.event_name
+    assert_equal "Ignored unknown HkdfGuard options EphemeralKeyStorag, KeyFiles:0:Pth; their settings keep their " \
+                 "defaults.", logger.entries[0].message
+  end
+
   def test_nil_logger_writes_nothing
     assert_nil Log.ephemeral_key_rotated(nil, 1)
   end

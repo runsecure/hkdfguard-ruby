@@ -55,6 +55,7 @@ module HkdfGuard
         @close_lock = Mutex.new
         @callbacks = []
         @callback_lock = Mutex.new
+        @pid = Process.pid
         init_rotation
       end
 
@@ -112,8 +113,12 @@ module HkdfGuard
       # The key for version, or nil: for the hot path, where a miss is routine.
       def try_get(version) = @keys[version]
 
-      # [current version, its key], read together.
+      # [current version, its key], read together. Raises InvalidOperationError in a process forked
+      # from the one that built the ring: its rotation thread didn't survive the fork, and each
+      # process would count its keys' encryptions separately. Build the ring after forking; get and
+      # decryption still work.
       def current
+        check_process
         version = @current_version
         Telemetry.in_span(Names::KEY_RING_GET_CURRENT) { current_version } if version.nil?
         [version, get(version)]
@@ -165,6 +170,15 @@ module HkdfGuard
       end
 
       private
+
+      def check_process
+        return if Process.pid == @pid
+
+        raise InvalidOperationError,
+              "This key ring was built in process #{@pid}, and this is #{Process.pid}, a fork of it: its " \
+              "ephemeral key rotation stopped at the fork, and each process would count its keys' encryptions " \
+              "separately. Build the ring after forking (in each worker); decryption still works."
+      end
 
       def register(span, version, key)
         @add_lock.synchronize do

@@ -44,7 +44,7 @@ class InMemoryCryptoProviderTest < Minitest::Test
   def test_closed_provider_refuses_and_still_wipes_plaintext
     provider = M::InMemoryCryptoProvider.create(CHACHA)
     value = provider.encrypt(+"x")
-    session = provider.session
+    session = provider.send(:session)
 
     assert_equal "#<HkdfGuard::CryptoProvider::Managed::InMemoryCryptoProvider ChaCha20Poly1305>", provider.inspect
     provider.close
@@ -62,7 +62,7 @@ class InMemoryCryptoProviderTest < Minitest::Test
   def test_a_session_closed_underneath_refuses
     provider = M::InMemoryCryptoProvider.create(AES)
     value = provider.encrypt(+"x")
-    provider.session.close
+    provider.send(:session).close
 
     assert_raises(HkdfGuard::ObjectDisposedError) { provider.encrypt(+"x") }
     assert_raises(HkdfGuard::ObjectDisposedError) { provider.decrypt(value) }
@@ -70,8 +70,8 @@ class InMemoryCryptoProviderTest < Minitest::Test
   end
 
   def test_encryption_stops_at_the_budget
-    provider = M::InMemoryCryptoProvider.from_dek(AES, ManagedTest.dek,
-                                                  budget: M::EncryptionBudget.new(warning_threshold: 1, limit: 1))
+    provider = M::InMemoryCryptoProvider.send(:from_dek, AES, ManagedTest.dek,
+                                              budget: M::EncryptionBudget.new(warning_threshold: 1, limit: 1))
     value = provider.encrypt(+"x")
 
     assert_raises(HkdfGuard::EncryptionLimitReachedError) { provider.encrypt(+"y") }
@@ -106,7 +106,17 @@ class ManagedCryptoProviderFactoryTest < Minitest::Test
     logger = HkdfGuardTest::RecordingLogger.new
     provider = M::ManagedCryptoProviderFactory.new(logger: logger).create_ephemeral(AES)
 
-    assert_same logger, provider.session.instance_variable_get(:@logger)
+    assert_same logger, provider.send(:session).instance_variable_get(:@logger)
+  ensure
+    provider&.close
+  end
+
+  def test_a_chosen_dek_and_the_session_and_key_are_private
+    assert_raises(NoMethodError) { M::InMemoryCryptoProvider.from_dek(AES, ManagedTest.dek) }
+    provider = M::InMemoryCryptoProvider.create(AES)
+
+    assert_raises(NoMethodError) { provider.session }
+    assert_raises(NoMethodError) { provider.send(:session).key }
   ensure
     provider&.close
   end

@@ -31,6 +31,11 @@ module HkdfGuard
   # Secret bytes in memory Ruby's garbage collector never moves or copies (malloc'd, outside the Ruby
   # heap): long-lived key material, a native ephemeral key's payload, the pipeline's DEK. Zeroed by
   # #wipe and #close, and by the finalizer if neither ran. Never shows its contents in #inspect or #to_s.
+  #
+  # A buffer has one owner: dup and clone raise, since a copy would share the memory and free it
+  # under the original. #read, #write, #truncate, #wipe and #close hold a per-buffer lock, so a close
+  # on one thread never frees the memory another is reading or writing. #pointer, for a native call,
+  # is the caller's to serialise.
   class SecretBuffer
     # The bytes in use, and the bytes allocated: a native call writes into the whole capacity, and
     # #truncate then shrinks the buffer to what it wrote.
@@ -61,6 +66,7 @@ module HkdfGuard
       end
 
       @bytesize = @capacity = size
+      @lock = Mutex.new
       @pointer = Fiddle::Pointer.malloc([size, 1].max)
       @pointer[0, size] = "\0" * size if size.positive?
       @release = Release.new(@pointer, size)
@@ -86,6 +92,12 @@ module HkdfGuard
       ArrayUtility.zero_memory(bytes)
     end
 
+    # dup and clone: refused (see the class comment).
+    def initialize_copy(_source)
+      raise TypeError, "A SecretBuffer can't be copied: it has one owner, and a copy would share its memory. " \
+                       "Use SecretBuffer.from(buffer.read) for a second buffer of the same bytes."
+    end
+
     def closed? = @pointer.nil?
 
     # The memory, for a native call. Raises once closed.
@@ -97,22 +109,26 @@ module HkdfGuard
 
     # Copies string's bytes in at offset, whatever its encoding, making no copy of its own.
     def write(string, offset = 0)
-      size = string.bytesize
-      raise ArgumentError, "The bytes don't fit the buffer." if offset.negative? || offset + size > bytesize
+      @lock.synchronize do
+        size = string.bytesize
+        raise ArgumentError, "The bytes don't fit the buffer." if offset.negative? || offset + size > bytesize
 
-      pointer[offset, size] = string if size.positive?
+        pointer[offset, size] = string if size.positive?
+      end
       self
     end
 
     # A copy of length bytes from offset, as a binary String the caller must wipe
     # (ArrayUtility.zero_memory). Prefer #with_bytes.
     def read(offset = 0, length = bytesize - offset)
-      raise ArgumentError, "The range is outside the buffer." if offset.negative? || length.negative? ||
-                                                                 offset + length > bytesize
+      @lock.synchronize do
+        raise ArgumentError, "The range is outside the buffer." if offset.negative? || length.negative? ||
+                                                                   offset + length > bytesize
 
-      return String.new(encoding: Encoding::BINARY) if length.zero?
+        return String.new(encoding: Encoding::BINARY) if length.zero?
 
-      pointer[offset, length].force_encoding(Encoding::BINARY)
+        pointer[offset, length].force_encoding(Encoding::BINARY)
+      end
     end
 
     # Yields a temporary copy of the bytes, and wipes it when the block returns or raises.
@@ -130,25 +146,29 @@ module HkdfGuard
 
     # Shrinks the bytes in use to size, zeroing those past it.
     def truncate(size)
-      raise ArgumentError, "A secret buffer can only shrink." unless size.is_a?(Integer) && size.between?(0, bytesize)
+      @lock.synchronize do
+        raise ArgumentError, "A secret buffer can only shrink." unless size.is_a?(Integer) && size.between?(0, bytesize)
 
-      pointer[size, bytesize - size] = "\0" * (bytesize - size) if size < bytesize
-      @bytesize = size
+        pointer[size, bytesize - size] = "\0" * (bytesize - size) if size < bytesize
+        @bytesize = size
+      end
       self
     end
 
     # Zeroes every allocated byte, keeping the buffer.
     def wipe
-      pointer[0, capacity] = "\0" * capacity if capacity.positive?
+      @lock.synchronize { pointer[0, capacity] = "\0" * capacity if capacity.positive? }
       self
     end
 
     # Zeroes and frees the memory. Safe to call more than once.
     def close
-      return if closed?
+      @lock.synchronize do
+        return if closed?
 
-      @pointer = nil
-      @release.call
+        @pointer = nil
+        @release.call
+      end
       ObjectSpace.undefine_finalizer(self)
       nil
     end

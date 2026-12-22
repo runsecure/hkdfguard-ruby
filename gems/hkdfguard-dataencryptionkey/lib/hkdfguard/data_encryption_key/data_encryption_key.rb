@@ -37,10 +37,10 @@ module HkdfGuard
       def encrypt(plaintext, aad = "")
         Telemetry.in_span(Names::KEY_WRAPPED_KEY_ENCRYPT) do |span|
           span.set_attribute(Attributes::ALGORITHM, algorithm.name)
-          Telemetry.log_sensitive_operation(
-            span, Names::KEY_WRAPPED_KEY_ENCRYPT,
-            Attributes::PLAINTEXT_LENGTH => Plaintext.bytesize(plaintext), Attributes::AAD_LENGTH => aad.bytesize
-          )
+          Telemetry.log_sensitive_operation(span, Names::KEY_WRAPPED_KEY_ENCRYPT,
+                                            Attributes::AAD_LENGTH => aad.bytesize) do
+            { Attributes::PLAINTEXT_LENGTH => Plaintext.bytesize(plaintext) }
+          end
           @provider.encrypt(plaintext, aad)
         end
       rescue StandardError => e

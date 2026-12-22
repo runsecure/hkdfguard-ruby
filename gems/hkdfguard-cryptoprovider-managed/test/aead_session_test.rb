@@ -31,12 +31,12 @@ class AeadSessionTest < Minitest::Test
     dek = ManagedTest.vector_dek
     aes = session(AES, dek: dek)
 
-    assert_same dek, aes.key
+    assert_same dek, aes.send(:key)
     dek = ManagedTest.vector_dek
     chacha = session(CHACHA, dek: dek)
 
     assert_predicate dek, :closed?
-    assert_equal HkdfGuardTest.vectors.dig("chachapoly_key", "key"), chacha.key.read.unpack1("H*")
+    assert_equal HkdfGuardTest.vectors.dig("chachapoly_key", "key"), chacha.send(:key).read.unpack1("H*")
   ensure
     aes&.close
     chacha&.close
@@ -115,7 +115,7 @@ class AeadSessionTest < Minitest::Test
     s.close
 
     assert_predicate s, :closed?
-    assert_predicate s.key, :closed?
+    assert_predicate s.send(:key), :closed?
     assert_nil s.seal("x".b, "")
     assert_nil s.open("x" * 28, "")
     s.send(:give_back, :decrypt, held)

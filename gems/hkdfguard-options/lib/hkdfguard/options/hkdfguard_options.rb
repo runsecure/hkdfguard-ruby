@@ -62,46 +62,83 @@ module HkdfGuard
 
       # Options from a configuration Hash, as .NET's binder reads its section: keys in .NET's
       # PascalCase ("ServiceName", "KeyFiles") or Ruby's snake_case, as Strings or Symbols, ignoring
-      # case; numbers and booleans as values or as their text (from ENV or YAML). Keys it doesn't know
-      # are ignored, as .NET's binder ignores them. Raises ArgumentError for a value that can't be
-      # what its key needs.
-      def self.from_h(hash)
+      # case; numbers and booleans as values or as their text (from ENV or YAML). Raises
+      # ArgumentError for a value that can't be what its key needs.
+      #
+      # A key it doesn't know - a misspelling such as "EphemeralKeyStorag" - would leave its setting
+      # at the default. With strict, it raises ArgumentError naming every such key, by its
+      # configuration path ("KeyFiles:0:Pth"); use strict. Without it, as .NET's binder, it ignores
+      # them, after a warning through logger (Diagnostics::Log, event 100) or, with no logger,
+      # Kernel#warn.
+      #
+      # The options may also be given as bare pairs, from_h(service_name: "svc"), which Ruby passes
+      # as keywords; only a key named strict or logger can't be one of them.
+      def self.from_h(hash = nil, strict: false, logger: nil, **pairs)
+        hash = pairs if hash.nil? && !pairs.empty?
         raise ArgumentError, "HkdfGuard options must be read from a Hash." unless hash.is_a?(Hash)
+        raise ArgumentError, "Pass the HkdfGuard options as one Hash." if !pairs.empty? && !hash.equal?(pairs)
 
-        new.tap do |options|
-          each_known(hash, ATTRIBUTES) do |attribute, name, value|
-            options.public_send(:"#{attribute}=", convert(attribute, name, value))
+        unknown = []
+        options = new.tap do |result|
+          each_known(hash, ATTRIBUTES, unknown, "") do |attribute, name, value|
+            result.public_send(:"#{attribute}=", convert(attribute, name, value, unknown))
           end
         end
+        report_unknown(unknown, strict, logger)
+        options
       end
 
-      def self.each_known(hash, attributes)
+      # Yields each key of hash attributes knows; adds the others, prefixed, to unknown.
+      def self.each_known(hash, attributes, unknown, prefix)
         lookup = attributes.flat_map do |name, attribute|
           [[name.downcase, attribute], [attribute.to_s, attribute]]
         end.to_h
         hash.each do |key, value|
           attribute = lookup[key.to_s.downcase]
-          yield attribute, attributes.key(attribute), value if attribute
+          next unknown << "#{prefix}#{key}" unless attribute
+
+          yield attribute, attributes.key(attribute), value
         end
       end
       private_class_method :each_known
 
-      def self.convert(attribute, name, value)
+      def self.report_unknown(unknown, strict, logger)
+        return if unknown.empty?
+
+        names = unknown.join(", ")
+        if strict
+          raise ArgumentError, "Unknown HkdfGuard option#{'s' if unknown.size > 1}: #{names}. Check the spelling: a " \
+                               "setting under a key it doesn't know keeps its default."
+        end
+        return Diagnostics::Log.unknown_options_ignored(logger, names) if logger
+
+        Kernel.warn("HkdfGuard: ignoring unknown option#{'s' if unknown.size > 1} #{names}; their settings keep " \
+                    "their defaults. HkdfGuardOptions.from_h(hash, strict: true) refuses them.")
+      end
+      private_class_method :report_unknown
+
+      def self.convert(attribute, name, value, unknown)
         case attribute
         when :ephemeral_key_rotation_hours, :ephemeral_key_retention_hours then integer(name, value, nullable: true)
         when :disable_ephemeral_key_rotation then boolean(name, value)
-        when :key_files then list(name, value).map { |entry| key_file(entry) }
+        when :key_files then key_files(name, value, unknown)
         when :ephemeral_keys then list(name, value).map { |entry| integer(name, entry) }
         else value&.to_s
         end
       end
       private_class_method :convert
 
-      def self.key_file(entry)
+      # Each entry's unknown keys are named by its index: "KeyFiles:1:Pth".
+      def self.key_files(name, value, unknown)
+        list(name, value).each_with_index.map { |entry, i| key_file(entry, "#{name}:#{i}:", unknown) }
+      end
+      private_class_method :key_files
+
+      def self.key_file(entry, prefix, unknown)
         raise ArgumentError, "Each of KeyFiles must be a Hash." unless entry.is_a?(Hash)
 
         KeyFileOptions.new.tap do |key_file|
-          each_known(entry, KEY_FILE_ATTRIBUTES) do |attribute, name, value|
+          each_known(entry, KEY_FILE_ATTRIBUTES, unknown, prefix) do |attribute, name, value|
             key_file[attribute] = attribute == :version ? integer("KeyFiles:#{name}", value) : value&.to_s
           end
         end

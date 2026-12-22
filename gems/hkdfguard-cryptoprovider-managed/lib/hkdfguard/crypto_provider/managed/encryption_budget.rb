@@ -7,6 +7,10 @@ module HkdfGuard
       # NIST SP 800-38D caps a key at 2^32 encryptions; past that a repeated nonce - which breaks
       # confidentiality and integrity for everything under the key - is no longer negligible. One
       # budget is shared by every session on the same key. Thread-safe.
+      #
+      # A budget belongs to the process that made it. In a forked child each process would count
+      # its own copy of the same key's encryptions, so #consume raises InvalidOperationError there:
+      # build keys after forking. Decryption doesn't consume, so it still works.
       class EncryptionBudget
         # Half the NIST limit, leaving headroom below it.
         DEFAULT_LIMIT = 1 << 31
@@ -25,6 +29,7 @@ module HkdfGuard
           @limit = limit
           @count = 0
           @lock = Mutex.new
+          @pid = Process.pid
         end
 
         # Encryptions performed so far under this key.
@@ -33,6 +38,12 @@ module HkdfGuard
         # Reserves one encryption. True exactly once, for the reservation that reaches the warning
         # threshold. Raises EncryptionLimitReachedError once the limit is reached.
         def consume
+          if Process.pid != @pid
+            raise InvalidOperationError,
+                  "This key was made in process #{@pid}, and this is #{Process.pid}, a fork of it: each process " \
+                  "would count the key's encryptions separately. Make keys after forking; decryption still works."
+          end
+
           @lock.synchronize do
             if @count >= limit
               raise EncryptionLimitReachedError,

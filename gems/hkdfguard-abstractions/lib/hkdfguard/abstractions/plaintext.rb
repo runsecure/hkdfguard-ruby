@@ -25,14 +25,21 @@ module HkdfGuard
       end
     end
 
-    # The byte count consume would yield for plaintext, without copying it.
+    # The byte count consume would yield for plaintext. A String in another encoding is converted to
+    # count it, and the converted copy is wiped. Raises ArgumentError, quoting none of its bytes, when
+    # it can't be converted.
     def bytesize(plaintext)
       case plaintext
       when SecretBuffer then plaintext.bytesize
       when String
-        BYTE_ENCODINGS.include?(plaintext.encoding) ? plaintext.bytesize : plaintext.encode(Encoding::UTF_8).bytesize
+        return plaintext.bytesize if BYTE_ENCODINGS.include?(plaintext.encoding)
+
+        converted = to_utf8(plaintext)
+        converted.bytesize
       else raise ArgumentError, "Plaintext must be a String or a HkdfGuard::SecretBuffer."
       end
+    ensure
+      ArrayUtility.zero_memory(converted)
     end
 
     # Wipes plaintext as consume would, without reading it: for a failure before consume was reached.
@@ -82,12 +89,23 @@ module HkdfGuard
     private_class_method :consume_string
 
     def consume_converted(string)
-      converted = string.encode(Encoding::UTF_8).force_encoding(Encoding::BINARY)
+      converted = to_utf8(string).force_encoding(Encoding::BINARY)
       yield converted
     ensure
       ArrayUtility.zero_memory(converted)
       ArrayUtility.zero_memory(string)
     end
     private_class_method :consume_converted
+
+    # string encoded to UTF-8. Ruby's conversion errors quote the bytes they stopped at - plaintext,
+    # which a span would then record - so they are replaced, with no cause attached, by one that
+    # names only the encoding.
+    def to_utf8(string)
+      string.encode(Encoding::UTF_8)
+    rescue EncodingError
+      raise ArgumentError.new("The plaintext isn't valid #{string.encoding} text, or holds a character UTF-8 " \
+                              "can't."), cause: nil
+    end
+    private_class_method :to_utf8
   end
 end

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require "minitest/mock"
 
 class EncryptionBudgetTest < Minitest::Test
   include ManagedTest
@@ -40,5 +41,19 @@ class EncryptionBudgetTest < Minitest::Test
 
     assert_equal 1, warnings
     assert_equal 1000, budget.count
+  end
+
+  def test_a_forked_child_cant_consume
+    budget = M::EncryptionBudget.new
+    budget.consume
+    error = Process.stub(:pid, Process.pid + 1) { assert_raises(HkdfGuard::InvalidOperationError) { budget.consume } }
+
+    assert_equal "This key was made in process #{Process.pid}, and this is #{Process.pid + 1}, a fork of it: each " \
+                 "process would count the key's encryptions separately. Make keys after forking; decryption still " \
+                 "works.", error.message
+    assert_equal 1, budget.count
+    budget.consume
+
+    assert_equal 2, budget.count
   end
 end

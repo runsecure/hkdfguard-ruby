@@ -14,6 +14,30 @@ class DataProtectorTest < Minitest::Test
     @ring.close
   end
 
+  # A UTF-16 String whose conversions to UTF-8 are counted and kept, to see each wiped.
+  def spied(text)
+    string = text.encode(Encoding::UTF_16LE)
+    copies = []
+    string.define_singleton_method(:encode) { |*args| super(*args).tap { copies << _1 } }
+    [string, copies]
+  end
+
+  def test_a_utf16_plaintext_is_converted_once_unless_its_length_is_logged
+    protector = @ring.create_protector("orders")
+    plaintext, copies = spied("pässwörd")
+    encrypted = protector.encrypt(plaintext)
+
+    assert_equal 1, copies.size
+    assert_equal "pässwörd", protector.decrypt(encrypted)
+    plaintext, copies = spied("pässwörd")
+    HkdfGuardTest.with_sensitive_logging(HkdfGuard::Diagnostics::Telemetry::DATA_PROTECTION) do
+      protector.encrypt(plaintext)
+    end
+
+    assert_equal 3, copies.size # the protector's length, the key's length, the encryption
+    assert_equal ["\0" * 10] * 3, copies.map(&:b)
+  end
+
   def test_round_trips_under_the_current_key_and_reads_older_versions
     protector = @ring.create_protector("orders")
     old = protector.encrypt(+"one")
@@ -83,7 +107,7 @@ class DataProtectorTest < Minitest::Test
     corpus = HkdfGuardTest.corpus
     ring = D::KeyRing.new
     dek = HkdfGuard::SecretBuffer.from(corpus.fetch("dek").unpack1("m0"))
-    ring.add(1, D::DataEncryptionKey.new(M::InMemoryCryptoProvider.from_dek(corpus.fetch("algorithm"), dek)))
+    ring.add(1, D::DataEncryptionKey.new(M::InMemoryCryptoProvider.send(:from_dek, corpus.fetch("algorithm"), dek)))
     entries = corpus.fetch("entries").select { |entry| entry.fetch("kind") == "protector" }
 
     assert_equal 10, entries.size

@@ -157,4 +157,51 @@ class KeyRingTest < Minitest::Test
     assert_equal 2, error.errors.size
     assert_equal "More than one key failed to dispose; every key was still disposed.", error.message
   end
+
+  def test_a_forked_child_cant_encrypt_but_can_decrypt
+    @ring.add(1, DekTest.key)
+    protector = @ring.create_protector("orders")
+    encrypted = protector.encrypt(+"before")
+    error = Process.stub(:pid, Process.pid + 1) do
+      assert_equal "before", protector.decrypt(encrypted)
+      assert_raises(HkdfGuard::InvalidOperationError) { protector.encrypt(+"after") }
+    end
+
+    assert_equal "This key ring was built in process #{Process.pid}, and this is #{Process.pid + 1}, a fork of it: " \
+                 "its ephemeral key rotation stopped at the fork, and each process would count its keys' encryptions " \
+                 "separately. Build the ring after forking (in each worker); decryption still works.", error.message
+    assert_match(/\Aenc::v1::/, protector.encrypt(+"after"))
+  end
+
+  def test_in_a_real_fork_encryption_is_refused
+    skip "no fork here" unless Process.respond_to?(:fork)
+
+    in_a_fork_child
+  end
+
+  def in_a_fork_child
+    @ring.add(1, DekTest.key)
+    protector = @ring.create_protector("orders")
+    encrypted = protector.encrypt(+"before")
+    reader, writer = IO.pipe
+    pid = fork do
+      reader.close
+      results = [protector.decrypt(encrypted)]
+      begin
+        protector.encrypt(+"after")
+        results << "encrypted"
+      rescue HkdfGuard::InvalidOperationError => e
+        results << e.class.name
+      end
+      writer.write(results.join("|"))
+      writer.close
+      exit!(0)
+    end
+    writer.close
+    Process.wait(pid)
+
+    assert_equal "before|HkdfGuard::InvalidOperationError", reader.read
+  ensure
+    reader&.close
+  end
 end

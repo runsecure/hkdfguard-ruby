@@ -90,6 +90,13 @@ module HkdfGuard
               "it no longer encrypts or decrypts.")
       end
 
+      # Ruby only (from 100: .NET's binder has no such event): HkdfGuardOptions.from_h ignored keys
+      # it doesn't know, leaving their settings at the defaults.
+      def unknown_options_ignored(logger, names)
+        write(logger, Logger::WARN, 100, :unknown_options_ignored,
+              "Ignored unknown HkdfGuard options #{names}; their settings keep their defaults.")
+      end
+
       def write(logger, severity, event_id, event_name, text, exception = nil)
         return if logger.nil?
 

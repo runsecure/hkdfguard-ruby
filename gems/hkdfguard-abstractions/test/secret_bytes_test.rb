@@ -35,6 +35,41 @@ class ArrayUtilityTest < Minitest::Test
 end
 
 class SecretBufferTest < Minitest::Test
+  def test_a_buffer_cant_be_copied
+    buffer = HkdfGuard::SecretBuffer.from(+"secret")
+    %i[dup clone].each do |copy|
+      error = assert_raises(TypeError) { buffer.public_send(copy) }
+
+      assert_match(/\AA SecretBuffer can't be copied: it has one owner/, error.message)
+    end
+    assert_equal "secret", buffer.read
+  ensure
+    buffer&.close
+  end
+
+  def test_close_waits_for_a_read_in_progress
+    buffer = HkdfGuard::SecretBuffer.from(+"secret")
+    inside = Queue.new
+    release = Queue.new
+    raw = buffer.pointer
+    buffer.define_singleton_method(:pointer) do
+      inside << true
+      release.pop
+      raw
+    end
+    reader = Thread.new { buffer.read }
+    inside.pop
+    closer = Thread.new { buffer.close }
+
+    refute closer.join(0.2), "close went ahead while a read held the buffer"
+    release << true
+
+    assert_equal "secret", reader.value
+    closer.join
+
+    assert_predicate buffer, :closed?
+  end
+
   def test_new_is_zeroed_and_rejects_bad_sizes
     buffer = HkdfGuard::SecretBuffer.new(8)
 

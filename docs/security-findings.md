@@ -53,12 +53,12 @@ other operating systems).
 | M3 | Medium | Release | `push_gems.rb` accepts "already pushed" without comparing content | ☑ |
 | M4 | Medium | Vault client | Followed redirect sends the token to any HTTPS host | ☑ |
 | M5 | Medium | Linux loader | Executable's `DT_RPATH` is not checked | ☑ |
-| L1 | Low | Crypto core | `SecretBuffer#dup` shares freed memory | ☐ |
-| L2 | Low | Crypto core | `PipelineDataProtector#encrypt` doesn't wipe on early failure | ☐ |
-| L3 | Low | Crypto core | `Plaintext.bytesize` makes an unwiped UTF-8 copy | ☐ |
-| L4 | Low | Crypto core | `InMemoryCryptoProvider.from_dek` is public | ☐ |
-| L5 | Low | Options | `HkdfGuardOptions.from_h` ignores unknown keys | ☐ |
-| L6 | Low | Key ring | No fork detection | ☐ |
+| L1 | Low | Crypto core | `SecretBuffer#dup` shares freed memory | ☑ |
+| L2 | Low | Crypto core | `PipelineDataProtector#encrypt` doesn't wipe on early failure | ☑ |
+| L3 | Low | Crypto core | `Plaintext.bytesize` makes an unwiped UTF-8 copy | ☑ |
+| L4 | Low | Crypto core | `InMemoryCryptoProvider.from_dek` is public | ☑ |
+| L5 | Low | Options | `HkdfGuardOptions.from_h` ignores unknown keys | ☑ |
+| L6 | Low | Key ring | No fork detection | ☑ |
 | L7 | Low | Linux loader | Startup-environment check falls back to mutable `ENV` | ☑ |
 | L8 | Low | TrustedFile | POSIX ACLs not read on Linux | ☑ |
 | L9 | Low | TrustedFile | A reader's exclusive lock blocks reads | ☑ |

@@ -50,8 +50,8 @@ module DekTest
     end
 
     def provider(algorithm)
-      M::InMemoryCryptoProvider.from_dek(algorithm, HkdfGuard::SecretBuffer.random(32),
-                                         budget: budget&.call || M::EncryptionBudget.new)
+      M::InMemoryCryptoProvider.send(:from_dek, algorithm, HkdfGuard::SecretBuffer.random(32),
+                                     budget: budget&.call || M::EncryptionBudget.new)
                                .tap { |provider| @providers << provider }
     end
   end
@@ -65,8 +65,8 @@ module DekTest
   end
 
   def self.key(algorithm = AES, budget: M::EncryptionBudget.new)
-    D::DataEncryptionKey.new(M::InMemoryCryptoProvider.from_dek(algorithm, HkdfGuard::SecretBuffer.random(32),
-                                                                budget: budget))
+    D::DataEncryptionKey.new(M::InMemoryCryptoProvider.send(:from_dek, algorithm, HkdfGuard::SecretBuffer.random(32),
+                                                            budget: budget))
   end
 
   def self.builder(factory = RecordingFactory.new)

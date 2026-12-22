@@ -27,10 +27,9 @@ module HkdfGuard
       # The stored form of plaintext (wiped), under the ring's current key.
       def encrypt(plaintext)
         Telemetry.in_span(Names::PROTECTOR_ENCRYPT) do |span|
-          Telemetry.log_sensitive_operation(
-            span, Names::PROTECTOR_ENCRYPT,
-            Attributes::NAME => name, Attributes::PLAINTEXT_LENGTH => Plaintext.bytesize(plaintext)
-          )
+          Telemetry.log_sensitive_operation(span, Names::PROTECTOR_ENCRYPT, Attributes::NAME => name) do
+            { Attributes::PLAINTEXT_LENGTH => Plaintext.bytesize(plaintext) }
+          end
           version, key = @key_ring.current
           @format_provider.format(version, key.encrypt(plaintext, @aad))
         end

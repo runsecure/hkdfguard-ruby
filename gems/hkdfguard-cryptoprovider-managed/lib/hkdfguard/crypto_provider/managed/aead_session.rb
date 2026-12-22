@@ -76,9 +76,6 @@ module HkdfGuard
         end
         private_class_method :new
 
-        # The key the ciphers are built from - the DEK, or K_chacha - for tests to see it wiped.
-        attr_reader :key
-
         def closed? = @closed
 
         # Cipher contexts built so far: the peak concurrency seen.
@@ -147,6 +144,9 @@ module HkdfGuard
         def inspect = "#<#{self.class.name} #{algorithm.name}#{' closed' if closed?}>"
 
         private
+
+        # The key the ciphers are built from - the DEK, or K_chacha - for tests to see it wiped.
+        attr_reader :key
 
         def warn_of_budget(span)
           count = budget.count

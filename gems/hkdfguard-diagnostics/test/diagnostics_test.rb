@@ -67,6 +67,30 @@ class DiagnosticsTest < Minitest::Test
     end
   end
 
+  def test_details_in_the_block_are_worked_out_only_when_logged
+    calls = 0
+    details = lambda do
+      calls += 1
+      { "hkdfguard.plaintext.length" => 5 }
+    end
+    HkdfGuardTest::RecordingTracerProvider.record do |provider|
+      Telemetry::DATA_PROTECTION.in_span("op") do |span|
+        Telemetry::DATA_PROTECTION.log_sensitive_operation(span, "op", AttributeNames::NAME => "n", &details)
+      end
+
+      assert_equal 0, calls
+      HkdfGuardTest.with_sensitive_logging(Telemetry::DATA_PROTECTION) do
+        Telemetry::DATA_PROTECTION.in_span("op") do |span|
+          Telemetry::DATA_PROTECTION.log_sensitive_operation(span, "op", AttributeNames::NAME => "n", &details)
+        end
+      end
+
+      assert_equal 1, calls
+      assert_equal({ "hkdfguard.operation.name" => "op", "hkdfguard.name" => "n", "hkdfguard.plaintext.length" => 5 },
+                   provider.spans.last.events.first.last)
+    end
+  end
+
   def test_record_exception_is_nil_safe
     assert_nil ComponentTelemetry.record_exception(nil, RuntimeError.new)
   end

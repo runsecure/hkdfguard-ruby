@@ -5,6 +5,36 @@ require_relative "test_helper"
 class PlaintextTest < Minitest::Test
   Plaintext = HkdfGuard::Plaintext
 
+  # A String whose conversions to UTF-8 are counted and kept, to see each wiped.
+  def spied(text, encoding)
+    string = text.encode(encoding)
+    copies = []
+    string.define_singleton_method(:encode) { |*args| super(*args).tap { copies << _1 } }
+    [string, copies]
+  end
+
+  def test_bytesize_wipes_the_copy_it_converts
+    string, copies = spied("pässwörd", Encoding::UTF_16LE)
+
+    assert_equal 10, Plaintext.bytesize(string)
+    assert_equal ["\0" * 10], copies.map(&:b)
+    assert_equal "pässwörd", string.encode(Encoding::UTF_8)
+  end
+
+  def test_a_conversion_error_quotes_no_bytes_and_carries_no_cause
+    invalid = "\x00\xD8sec".b.force_encoding(Encoding::UTF_16LE) # a lone high surrogate, then "sec"
+    [-> { Plaintext.bytesize(invalid.dup) }, -> { Plaintext.consume(invalid.dup) { flunk } }].each do |call|
+      error = assert_raises(ArgumentError, &call)
+
+      assert_equal "The plaintext isn't valid UTF-16LE text, or holds a character UTF-8 can't.", error.message
+      assert_nil error.cause
+    end
+    string = invalid.dup
+    assert_raises(ArgumentError) { Plaintext.consume(string) { flunk } }
+
+    assert_equal "\0" * 5, string.b
+  end
+
   def test_consume_yields_a_string_as_binary_then_wipes_it_and_restores_its_encoding
     text = +"héllo"
     seen = Plaintext.consume(text) do |bytes|

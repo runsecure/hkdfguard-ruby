@@ -22,7 +22,7 @@ module OptionsTest
     end
 
     def create_ephemeral(algorithm)
-      HkdfGuard::CryptoProvider::Managed::InMemoryCryptoProvider.from_dek(algorithm, HkdfGuard::SecretBuffer.random(32))
+      HkdfGuard::CryptoProvider::Managed::InMemoryCryptoProvider.send(:from_dek, algorithm, HkdfGuard::SecretBuffer.random(32))
     end
   end
 

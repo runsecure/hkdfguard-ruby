@@ -13,6 +13,24 @@ class PipelineDataProtectorTest < Minitest::Test
     M::PipelineDataProtector.send(:with_dek, format, version, dek, algorithm, **)
   end
 
+  def test_a_plaintext_that_cant_be_converted_is_wiped_with_or_without_logging
+    [false, true].each do |logging|
+      p = protector
+      plaintext = "\x00\xD8sec".b.force_encoding(Encoding::UTF_16LE)
+      encrypt = -> { assert_raises(ArgumentError) { p.encrypt(plaintext, "Db:Password") } }
+      if logging
+        HkdfGuardTest.with_sensitive_logging(HkdfGuard::Diagnostics::Telemetry::DATA_PROTECTION, &encrypt)
+      else
+        encrypt.call
+      end
+
+      assert_equal "\0" * 5, plaintext.b, "logging #{logging}"
+      assert_equal 0, p.encryption_count
+    ensure
+      p&.close
+    end
+  end
+
   def test_round_trips_bound_to_the_identifier_ignoring_ascii_case
     [AES, CHACHA].each do |algorithm|
       p = protector(algorithm)
