@@ -1,16 +1,17 @@
 PATH
-  remote: gems/hkdfguard-options
-  specs:
-    hkdfguard-options (0.9.4)
-      hkdfguard-abstractions (= 0.9.4)
-      hkdfguard-dataencryptionkey (= 0.9.4)
-
-PATH
   remote: gems/hkdfguard-abstractions
   specs:
     hkdfguard-abstractions (0.9.4)
       fiddle (>= 1.1)
       hkdfguard-diagnostics (= 0.9.4)
+
+PATH
+  remote: gems/hkdfguard-cache-hashicorpvault
+  specs:
+    hkdfguard-cache-hashicorpvault (0.9.4)
+      hkdfguard-abstractions (= 0.9.4)
+      hkdfguard-cache (= 0.9.4)
+      hkdfguard-integration-hashicorpvault (= 0.9.4)
 
 PATH
   remote: gems/hkdfguard-cache-jsonsecretsfile
@@ -60,6 +61,15 @@ PATH
       hkdfguard-diagnostics (= 0.9.4)
 
 PATH
+  remote: gems/hkdfguard-integration-hashicorpvault
+  specs:
+    hkdfguard-integration-hashicorpvault (0.9.4)
+      hkdfguard-abstractions (= 0.9.4)
+      hkdfguard-cache (= 0.9.4)
+      hkdfguard-securefile (= 0.9.4)
+      json (>= 2.7)
+
+PATH
   remote: gems/hkdfguard-native-interop
   specs:
     hkdfguard-native-interop (0.9.4)
@@ -74,6 +84,13 @@ PATH
       hkdfguard-cryptoprovider-managed (= 0.9.4)
       hkdfguard-diagnostics (= 0.9.4)
       hkdfguard-native-interop (= 0.9.4)
+
+PATH
+  remote: gems/hkdfguard-options
+  specs:
+    hkdfguard-options (0.9.4)
+      hkdfguard-abstractions (= 0.9.4)
+      hkdfguard-dataencryptionkey (= 0.9.4)
 
 PATH
   remote: gems/hkdfguard-securefile
@@ -170,11 +187,13 @@ DEPENDENCIES
   hkdfguard!
   hkdfguard-abstractions!
   hkdfguard-cache!
+  hkdfguard-cache-hashicorpvault!
   hkdfguard-cache-jsonsecretsfile!
   hkdfguard-cryptoprovider-managed!
   hkdfguard-dataencryptionkey!
   hkdfguard-diagnostics!
   hkdfguard-encryptedconfiguration!
+  hkdfguard-integration-hashicorpvault!
   hkdfguard-native!
   hkdfguard-native-interop!
   hkdfguard-options!

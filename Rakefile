@@ -44,4 +44,11 @@ task :licenses do
   abort("LICENSE missing or different in: #{bad.map { |d| File.basename(d) }.join(', ')}") unless bad.empty?
 end
 
+namespace :vault do
+  desc "Regenerate hkdfguard-integration-hashicorpvault's typed API from its copy of Vault's OpenAPI document"
+  task :generate do
+    ruby File.join(__dir__, "gems", "hkdfguard-integration-hashicorpvault", "generator", "generate.rb")
+  end
+end
+
 task default: %i[licenses test]

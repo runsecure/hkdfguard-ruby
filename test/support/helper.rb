@@ -10,6 +10,8 @@ if ENV["HKDFGUARD_COVERAGE"] == "1"
     coverage_dir File.join(__dir__, "..", "..", "coverage", File.basename(gem_dir))
     enable_coverage :branch
     add_filter "/test/"
+    # Generated from Vault's OpenAPI document; the generator's own tests cover what it writes.
+    add_filter "/generated/"
     minimum_coverage line: 100, branch: 100
   end
 end

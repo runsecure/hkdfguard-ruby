@@ -1,0 +1,188 @@
+# frozen_string_literal: true
+
+module HkdfGuard
+  module Integration
+    module HashiCorpVault
+      # How a VaultClient connects (vault-client-go's ClientConfiguration). Times are seconds.
+      class VaultClientOptions
+        DEFAULT_ADDRESS = "https://127.0.0.1:8200"
+        DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+
+        # Vault's address (VAULT_ADDR): https, or http on a loopback address; unix:///path for a Vault
+        # Agent's socket (VAULT_AGENT_ADDR). A String or URI.
+        attr_accessor :address
+        # Allows http to an address that isn't loopback - every token and secret then crosses the network
+        # in the clear. Default false.
+        attr_accessor :allow_unencrypted_http
+        # How long a request may take, token, retries and redirect included (VAULT_CLIENT_TIMEOUT); 0 for
+        # no limit. Default 60.
+        attr_accessor :request_timeout
+        # The longest response body read. Default 16 MiB.
+        attr_accessor :max_response_bytes
+        # VaultTlsOptions.
+        attr_accessor :tls
+        # VaultRetryOptions.
+        attr_accessor :retry_options
+        # A VaultRateLimiter every request waits on (VAULT_RATE_LIMIT); nil for none.
+        attr_accessor :rate_limiter
+        # Sends each X-Vault-Index the client has seen with every request, so a performance standby
+        # answers only once it has caught up with the client's own writes. Default false.
+        attr_accessor :enforce_read_your_writes_consistency
+        # Follows one 301, 302, 307 or 308 redirect, with the token, when it stays on https (or http on
+        # loopback). Default false: a redirect is a VaultRedirectError.
+        attr_accessor :follow_redirects
+        # The VaultTokenProvider every request is made with (VAULT_TOKEN); nil for none.
+        attr_accessor :token
+        # The namespace every request is made in (VAULT_NAMESPACE); nil for the root.
+        attr_accessor :namespace
+
+        def initialize(**settings)
+          @address = URI(DEFAULT_ADDRESS)
+          @allow_unencrypted_http = false
+          @request_timeout = 60
+          @max_response_bytes = DEFAULT_MAX_RESPONSE_BYTES
+          @tls = VaultTlsOptions.new
+          @retry_options = VaultRetryOptions.new
+          @enforce_read_your_writes_consistency = false
+          @follow_redirects = false
+          settings.each do |name, value|
+            raise ArgumentError, "Unknown client setting '#{name}'." unless respond_to?(:"#{name}=")
+
+            public_send(:"#{name}=", value)
+          end
+        end
+
+        def initialize_copy(source)
+          super
+          @tls = source.tls.dup
+          @retry_options = source.retry_options.dup
+        end
+
+        # Options from vault-client-go's environment variables: VAULT_ADDR, VAULT_AGENT_ADDR (which wins),
+        # VAULT_CLIENT_TIMEOUT, VAULT_RATE_LIMIT ("rate[:burst]"), VAULT_DISABLE_REDIRECTS,
+        # VAULT_NAMESPACE, VAULT_TOKEN (protected with token_protector; ignored without one), the TLS
+        # ones (VAULT_SKIP_VERIFY, VAULT_CACERT, VAULT_CACERT_BYTES, VAULT_CAPATH, VAULT_CLIENT_CERT,
+        # VAULT_CLIENT_KEY, VAULT_TLS_SERVER_NAME) and the retry ones (VAULT_RETRY_WAIT_MIN,
+        # VAULT_RETRY_WAIT_MAX, VAULT_MAX_RETRIES). An empty variable is an unset one. Raises
+        # FormatError for a value that can't be used; the message never quotes it.
+        def self.from_environment(token_protector = nil, env: ENV)
+          options = new
+          value = ->(name) { env[name].nil? || env[name].empty? ? nil : env[name] }
+          %w[VAULT_ADDR VAULT_AGENT_ADDR].each do |name|
+            options.address = convert(name, value[name]) { |text| absolute_uri(text) } if value[name]
+          end
+          if value["VAULT_CLIENT_TIMEOUT"]
+            options.request_timeout = convert("VAULT_CLIENT_TIMEOUT", value["VAULT_CLIENT_TIMEOUT"]) do |text|
+              GoDuration.parse(text)
+            end
+          end
+          if value["VAULT_RATE_LIMIT"]
+            options.rate_limiter = convert("VAULT_RATE_LIMIT", value["VAULT_RATE_LIMIT"]) do |text|
+              rate_limit(text)
+            end
+          end
+          if value["VAULT_DISABLE_REDIRECTS"] && convert("VAULT_DISABLE_REDIRECTS",
+                                                         value["VAULT_DISABLE_REDIRECTS"]) do |text|
+            boolean(text)
+          end
+            options.follow_redirects = false
+          end
+          read_namespace(options, value["VAULT_NAMESPACE"])
+          read_token(options, value["VAULT_TOKEN"], token_protector)
+          read_tls(options.tls, value)
+          read_retry(options.retry_options, value)
+          options
+        end
+
+        def self.read_namespace(options, namespace)
+          return if namespace.nil?
+          unless namespace.match?(/\A[\x20-\x7E]*\z/)
+            raise FormatError,
+                  "VAULT_NAMESPACE contains non-printable characters."
+          end
+
+          options.namespace = namespace
+        end
+
+        def self.read_token(options, token, token_protector)
+          return if token_protector.nil? || token.nil?
+          unless VaultHttp.valid_token?(token)
+            raise FormatError,
+                  "VAULT_TOKEN isn't a token: printable ASCII, with no spaces."
+          end
+
+          options.token = StaticVaultToken.protect(token_protector, token.dup)
+        end
+
+        def self.read_tls(tls, value)
+          if value["VAULT_SKIP_VERIFY"]
+            tls.insecure_skip_verify = convert("VAULT_SKIP_VERIFY", value["VAULT_SKIP_VERIFY"]) do |text|
+              boolean(text)
+            end
+          end
+          tls.server_certificate_file = value["VAULT_CACERT"] || tls.server_certificate_file
+          tls.server_certificate_pem = value["VAULT_CACERT_BYTES"].b if value["VAULT_CACERT_BYTES"]
+          tls.server_certificate_directory = value["VAULT_CAPATH"] || tls.server_certificate_directory
+          tls.client_certificate_file = value["VAULT_CLIENT_CERT"] || tls.client_certificate_file
+          tls.client_certificate_key_file = value["VAULT_CLIENT_KEY"] || tls.client_certificate_key_file
+          tls.server_name = value["VAULT_TLS_SERVER_NAME"] || tls.server_name
+        end
+
+        def self.read_retry(retry_options, value)
+          { "VAULT_RETRY_WAIT_MIN" => :retry_wait_min=,
+            "VAULT_RETRY_WAIT_MAX" => :retry_wait_max= }.each do |name, setter|
+            next unless value[name]
+
+            retry_options.public_send(setter, convert(name, value[name]) do |text|
+              GoDuration.parse(text)
+            end)
+          end
+          return unless value["VAULT_MAX_RETRIES"]
+
+          retry_options.retry_max = convert("VAULT_MAX_RETRIES", value["VAULT_MAX_RETRIES"]) do |text|
+            Integer(text, 10)
+          end
+        end
+
+        # What the block makes of value. The value isn't quoted: VAULT_ADDR, for one, can hold
+        # credentials, and the message gets logged. The parser's own message says what is wrong with it.
+        def self.convert(name, value)
+          yield value
+        rescue ArgumentError, FormatError, URI::InvalidURIError => e
+          raise FormatError,
+                "Configuration error: could not convert the #{name} environment variable's value: #{e.message}",
+                cause: nil
+        end
+
+        def self.absolute_uri(text)
+          uri = URI.parse(text)
+          raise ArgumentError, "Expected an absolute URI." unless uri.absolute?
+
+          uri
+        rescue URI::InvalidURIError
+          raise ArgumentError, "Expected an absolute URI.", cause: nil
+        end
+
+        # strconv.ParseBool's spellings.
+        def self.boolean(text)
+          return true if %w[1 t T TRUE true True].include?(text)
+          return false if %w[0 f F FALSE false False].include?(text)
+
+          raise ArgumentError, "Expected a boolean: 1, t, T, TRUE, true, True, 0, f, F, FALSE, false or False."
+        end
+
+        # "rate:burst", or "rate" with a burst of the rate rounded down (at least 1).
+        def self.rate_limit(text)
+          rate, colon, burst = text.partition(":")
+          rate = Float(rate)
+          return VaultRateLimiter.new(rate, Integer(burst, 10)) unless colon.empty?
+
+          VaultRateLimiter.new(rate, rate.finite? ? [1, rate.floor].max : 1)
+        end
+
+        private_class_method :read_namespace, :read_token, :read_tls, :read_retry, :convert, :absolute_uri, :boolean,
+                             :rate_limit
+      end
+    end
+  end
+end

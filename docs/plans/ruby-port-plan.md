@@ -283,6 +283,35 @@ Differences from .NET:
   only in non-ASCII case fails authentication.
 - `RemoteSecretCache` and the JSON capture scanner move to Phase 4 with Vault, their first user.
 
+### Done: Phase 4 (2026-12-22)
+
+Gems: `hkdfguard-integration-hashicorpvault` and `hkdfguard-cache-hashicorpvault`, plus
+`RemoteSecretCache` and the JSON capture scanner in `hkdfguard-cache`. All 13 gems with tests are at
+100% line and branch coverage, and RuboCop is clean. Coverage leaves out the generated code; the
+generator's own tests cover what it writes.
+
+| Part | Verified by |
+|---|---|
+| `VaultHttp`, tokens, `GoDuration`, retries, rate limiter, replication, request and client options | Unit tests, keeping the .NET messages. |
+| Transport and `VaultClient` | Tests against a fake Vault (a `TCPServer` on loopback) over http, https with a test CA, mutual TLS and a Unix socket. They cover redirects, retries, deadlines, size limits, token protection in responses and replication headers. |
+| TLS options | Unit tests with PEM, directory and PKCS#12 files read through `TrustedFile`. |
+| Generator | Ports of the .NET generator tests. A test regenerates from the checked-in spec and diffs the result against the checked-in code. It pins 35 auth, 60 secrets and 8 system operations and 77 schemas, the same as .NET. |
+| Generated API | Tests against the fake Vault: path escaping, mounts, list, query values, models, required members, free-form bodies, and login token protection. |
+| Real Vault | Once, against a Vault 1.15.6 dev server in Docker: the 5 client tests (generated and generic methods, wrapping, a created token) and the 3 cache tests passed. These tests are skipped unless `HKDFGUARD_TEST_VAULT_*` is set. |
+| Linux | Docker (`ruby:3.4`): the Vault gems' tests as root and as an ordinary user. Regenerating there reproduces the checked-in files. |
+
+Differences from .NET:
+- No async or cancellation APIs. Generated methods are snake_case (`secrets.kv_v2_read`), and models
+  are `VaultModel` classes in `Schema`. A required member is enforced when the model is built.
+- One connection per request, made with `Net::HTTP`. There is no supplied `HttpMessageHandler`. The
+  transport never follows redirects; only `VaultClient` does, and only when allowed.
+- A PKCS#12 client key store can present only its one private key.
+- The token provider isn't bounded by the request timeout.
+- The integration gem depends on `hkdfguard-cache` for the JSON scanner that protects tokens in
+  responses.
+- The TLS 1.2 minimum and the `insecure_skip_verify` opt-in, which logs a warning, are kept for parity.
+
 ### Next
 
-Phase 4 (HashiCorp Vault). Before 1.0, add a Windows CI runner to verify both Windows system layers.
+Phase 5 (cloud secret stores). Before 1.0, add a Windows CI runner to verify both Windows system
+layers.

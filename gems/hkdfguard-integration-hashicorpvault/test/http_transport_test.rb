@@ -1,0 +1,323 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+class HttpTransportTest < Minitest::Test
+  V = VaultTest::V
+  Certs = VaultTest::Certs
+
+  def setup
+    @vaults = []
+  end
+
+  def teardown
+    @vaults.each(&:close)
+  end
+
+  def vault(**options)
+    VaultTest::FakeVault.new(**options).tap { |fake| @vaults << fake }
+  end
+
+  def transport(fake, address: fake.address, **)
+    V::HttpTransport.new(V::VaultHttp.api_base(address), **)
+  end
+
+  def get(transport, target = "secret/data/app", read_limit: 1024, **)
+    transport.request("GET", target, timeout: 5, read_limit: read_limit, **)
+  end
+
+  def token(text = VaultTest::TOKEN) = HkdfGuard::SecretBuffer.from(+text)
+
+  def test_sends_the_token_and_reads_the_answer
+    fake = vault.json("GET", "/v1/secret/data/app", { "data" => { "data" => { "value" => "s3cret" } } },
+                      headers: { "X-Vault-Index" => "abc" })
+    secret = token
+    response = get(transport(fake), "secret/data/app?version=2", token: secret,
+                                                                 headers: V::VaultHttp.request_headers("team"))
+
+    assert_equal 200, response.status
+    assert_equal "OK", response.reason
+    assert_predicate response, :success?
+    assert_equal "abc", response["X-Vault-Index"]
+    assert_equal '{"data":{"data":{"value":"s3cret"}}}', response.body
+    assert_equal Encoding::BINARY, response.body.encoding
+    refute response.truncated
+    request = fake.received.first
+
+    assert_equal "/v1/secret/data/app?version=2", request.target
+    assert_equal VaultTest::TOKEN, request["x-vault-token"]
+    assert_equal "true", request["x-vault-request"]
+    assert_equal "team", request["x-vault-namespace"]
+    assert_equal "identity", request["accept-encoding"]
+    assert_equal V::VaultUserAgent.value, request["user-agent"]
+    assert_equal 1, request.head.scan("X-Vault-Token").size
+    assert_equal VaultTest::TOKEN, secret.read
+  end
+
+  def test_sends_a_body_without_a_token
+    fake = vault.on("PUT", "/v1/sys/wrapping/unwrap") { |request| [200, {}, request.body.reverse] }
+    response = transport(fake).request("PUT", "sys/wrapping/unwrap", timeout: 5, read_limit: 64, body: "abc",
+                                                                     headers: { "Content-Type" => "application/json" })
+
+    assert_equal "cba", response.body
+    assert_nil fake.received.first["x-vault-token"]
+  end
+
+  def test_an_absolute_target
+    fake = vault.json("GET", "/elsewhere", {})
+
+    assert_equal 200, get(transport(fake), URI("#{fake.address}/elsewhere")).status
+  end
+
+  def test_error_status_is_an_answer
+    fake = vault
+
+    response = get(transport(fake))
+
+    assert_equal 404, response.status
+    refute_predicate response, :success?
+    assert_equal '{"errors":[]}', response.body
+  end
+
+  def test_no_body
+    fake = vault.on("GET", "/v1/sys/health") { [204, {}, ""] }
+
+    assert_equal "", get(transport(fake), "sys/health").body
+    head = transport(fake).request("HEAD", "sys/health", timeout: 5, read_limit: 10)
+
+    assert_equal 404, head.status
+    assert_equal "", head.body
+  end
+
+  def test_stops_one_byte_past_the_read_limit
+    fake = vault.on("GET", "/v1/big") { [200, {}, "x" * 100_000] }
+    response = get(transport(fake), "big", read_limit: 50_000)
+
+    assert response.truncated
+    assert_equal 50_001, response.body.bytesize
+
+    exact = get(transport(fake), "big", read_limit: 100_000)
+
+    refute exact.truncated
+    assert_equal 100_000, exact.body.bytesize
+  end
+
+  def test_grows_its_buffer_for_a_chunked_body
+    chunks = Array.new(20) { |i| (i.to_s * 5000)[0, 5000] }
+    fake = vault.on("GET", "/v1/chunked") do
+      lambda do |socket|
+        socket.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
+        chunks.each { |chunk| socket.write("#{chunk.bytesize.to_s(16)}\r\n#{chunk}\r\n") }
+        socket.write("0\r\n\r\n")
+      end
+    end
+
+    assert_equal chunks.join, get(transport(fake), "chunked", read_limit: 1_000_000).body
+    assert_equal 30_001, get(transport(fake), "chunked", read_limit: 30_000).body.bytesize
+  end
+
+  def test_wipes_the_body_when_reading_fails
+    fake = vault.on("GET", "/v1/cut") do
+      ->(socket) { socket.write("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nshort") }
+    end
+
+    error = assert_raises(V::HttpRequestError) { get(transport(fake), "cut") }
+
+    assert_nil error.status_code
+    assert_match(%r{\AVault request GET /v1/cut failed: }, error.message)
+  end
+
+  def test_a_hang_up_is_a_request_error
+    fake = vault.on("GET", "/v1/x") { :close }
+
+    assert_match(/failed/, assert_raises(V::HttpRequestError) { get(transport(fake), "x") }.message)
+  end
+
+  def test_connection_refused
+    fake = vault
+    address = fake.address
+    fake.close
+    @vaults.clear
+
+    error = assert_raises(V::HttpRequestError) { get(V::HttpTransport.new(V::VaultHttp.api_base(address))) }
+
+    assert_nil error.status_code
+    assert_kind_of SystemCallError, error.cause
+    assert V::VaultHttp.transient?(error)
+  end
+
+  def test_a_slow_answer_times_out
+    fake = vault.on("GET", "/v1/slow") { :hang }
+    error = assert_raises(V::VaultTimeoutError) do
+      transport(fake).request("GET", "slow", timeout: 0.2, read_limit: 10)
+    end
+
+    assert_match(%r{\AVault request GET /v1/slow timed out after 200ms \(}, error.message)
+  end
+
+  def test_a_slow_body_times_out
+    fake = vault.on("GET", "/v1/trickle") do
+      lambda do |socket|
+        socket.write("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n")
+        5.times do
+          socket.write("x" * 10)
+          sleep 0.1
+        end
+      end
+    end
+    clock = VaultTest::Clock.new
+    reads = 0
+    ticking = lambda do
+      reads += 1
+      clock.advance(1) if reads > 3
+      clock.call
+    end
+
+    error = assert_raises(V::VaultTimeoutError) do
+      transport(fake, clock: ticking).request("GET", "trickle", timeout: 2.5, read_limit: 1000)
+    end
+    assert_equal "Vault request GET /v1/trickle timed out after 2.5s.", error.message
+  end
+
+  def test_a_spent_deadline_sends_nothing
+    fake = vault
+    clock = VaultTest::Clock.new
+    late = lambda do
+      clock.advance(10)
+      clock.call
+    end
+
+    assert_raises(V::VaultTimeoutError) { transport(fake, clock: late).request("GET", "x", timeout: 1, read_limit: 1) }
+    assert_empty fake.received
+  end
+
+  def test_ignores_a_proxy_for_loopback
+    fake = vault.json("GET", "/v1/x", {})
+
+    with_env("http_proxy" => "http://127.0.0.1:9", "HTTP_PROXY" => "http://127.0.0.1:9") do
+      assert_equal 200, get(transport(fake), "x").status
+    end
+  end
+
+  def test_uses_the_environment_proxy_elsewhere
+    transport = V::HttpTransport.new(URI("https://vault.example.invalid/v1/"))
+    http = transport.send(:connection, URI("https://vault.example.invalid/v1/x"),
+                          Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5)
+
+    assert_predicate http, :proxy_from_env?
+    assert_predicate http, :use_ssl?
+  end
+
+  def test_refuses_a_base_that_isnt_a_uri
+    assert_raises(ArgumentError) { V::HttpTransport.new("https://vault") }
+  end
+
+  def test_refuses_a_request_line_with_a_line_break
+    fake = vault
+
+    assert_equal "The request target isn't a URI path.",
+                 assert_raises(ArgumentError) { get(transport(fake), "x\r\nInjected: 1", token: token) }.message
+    assert_empty fake.received
+  end
+
+  # TLS
+
+  def tls_vault(issued = Certs.server, **)
+    vault(ssl_context: VaultTest::FakeVault.ssl_context(issued, **))
+  end
+
+  def ca_pem_options = V::VaultTlsOptions.new(server_certificate_pem: Certs.ca.pem)
+
+  def test_tls_with_a_private_ca
+    fake = tls_vault.json("GET", "/v1/x", { "ok" => true })
+    secret = token
+
+    assert_equal '{"ok":true}', get(transport(fake, tls: ca_pem_options), "x", token: secret).body
+    assert_equal VaultTest::TOKEN, fake.received.first["x-vault-token"]
+    assert_equal "https://localhost:#{fake.port}/v1/",
+                 transport(fake, address: fake.address("localhost"), tls: ca_pem_options).base.to_s
+  end
+
+  def test_tls_refuses_an_untrusted_certificate
+    fake = tls_vault
+    error = assert_raises(V::HttpRequestError) { get(transport(fake)) }
+
+    assert_kind_of OpenSSL::SSL::SSLError, error.cause
+    refute V::VaultRetryOptions.default_retry_policy(nil, error)
+    assert_empty fake.received
+  end
+
+  def test_tls_refuses_another_cas_certificate
+    fake = tls_vault
+
+    assert_raises(V::HttpRequestError) do
+      get(transport(fake, tls: V::VaultTlsOptions.new(server_certificate_pem: Certs.other_ca.pem)))
+    end
+  end
+
+  def test_tls_refuses_a_certificate_for_another_name
+    fake = tls_vault(Certs.named_server)
+
+    assert_raises(V::HttpRequestError) { get(transport(fake, tls: ca_pem_options)) }
+  end
+
+  def test_tls_refuses_a_client_certificate_standing_in_for_a_server
+    fake = tls_vault(Certs.client_only)
+
+    assert_raises(V::HttpRequestError) { get(transport(fake, tls: ca_pem_options)) }
+  end
+
+  def test_tls_server_name
+    fake = tls_vault(Certs.named_server).json("GET", "/v1/x", {})
+    options = V::VaultTlsOptions.new(server_certificate_pem: Certs.ca.pem, server_name: "vault.internal")
+
+    assert_equal 200, get(transport(fake, tls: options), "x").status
+
+    wrong = V::VaultTlsOptions.new(server_certificate_pem: Certs.ca.pem, server_name: "other.internal")
+
+    assert_raises(V::HttpRequestError) { get(transport(fake, tls: wrong), "x") }
+    untrusted = V::VaultTlsOptions.new(server_certificate_pem: Certs.other_ca.pem, server_name: "vault.internal")
+
+    assert_raises(V::HttpRequestError) { get(transport(fake, tls: untrusted), "x") }
+  end
+
+  def test_tls_skip_verify_warns
+    fake = tls_vault(Certs.named_server).json("GET", "/v1/x", {})
+    logger = HkdfGuardTest::RecordingLogger.new
+
+    assert_equal 200,
+                 get(transport(fake, tls: V::VaultTlsOptions.new(insecure_skip_verify: true), logger: logger),
+                     "x").status
+    assert_equal [3], logger.event_ids
+  end
+
+  def test_tls_client_certificate
+    fake = tls_vault(client_ca: Certs.ca).json("GET", "/v1/x", {})
+    options = V::VaultTlsOptions.new(server_certificate_pem: Certs.ca.pem, client_certificate_pem: Certs.client.pem,
+                                     client_certificate_key_pem: Certs.client.key_pem)
+
+    assert_equal 200, get(transport(fake, tls: options), "x").status
+    assert_raises(V::HttpRequestError) { get(transport(fake, tls: ca_pem_options), "x") }
+  end
+
+  def test_tls_client_certificate_with_a_chain
+    intermediate = Certs.issue("/CN=Intermediate", issuer: Certs.ca, authority: true)
+    leaf = Certs.issue("/CN=leaf-client", issuer: intermediate, usage: "clientAuth")
+    fake = tls_vault(client_ca: Certs.ca).json("GET", "/v1/x", {})
+    options = V::VaultTlsOptions.new(server_certificate_pem: Certs.ca.pem,
+                                     client_certificate_pem: leaf.pem + intermediate.pem,
+                                     client_certificate_key_pem: leaf.key_pem)
+
+    assert_equal 200, get(transport(fake, tls: options), "x").status
+  end
+
+  private
+
+  def with_env(values)
+    saved = values.keys.to_h { |key| [key, ENV.fetch(key, nil)] }
+    values.each { |key, value| ENV[key] = value }
+    yield
+  ensure
+    saved.each { |key, value| ENV[key] = value }
+  end
+end

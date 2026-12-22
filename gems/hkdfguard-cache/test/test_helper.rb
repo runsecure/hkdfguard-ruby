@@ -39,4 +39,53 @@ module CacheTest
       text && yield(text)
     end
   end
+
+  # A RemoteSecretCache over an in-memory Hash, matched as matching says. Names are valid unless
+  # empty or holding a ':'. Every fetch is recorded, and on_fetch can replace one.
+  class FakeRemoteSecretCache < HkdfGuard::Cache::RemoteSecretCache
+    attr_accessor :on_fetch, :default_key_to_read
+
+    def initialize(key_ring, matching = HkdfGuard::Cache::SecretNameMatching::EXACT, **options)
+      super
+      @exact = matching == HkdfGuard::Cache::SecretNameMatching::EXACT
+      @secrets = {}
+      @fetches = []
+      @fetch_lock = Mutex.new
+    end
+
+    def fetches = @fetch_lock.synchronize { @fetches.dup }
+
+    def set(name, value) = @secrets[lookup(name)] = value
+
+    protected
+
+    def default_key = @default_key_to_read
+
+    def valid_name?(name) = !name.empty? && !name.include?(":")
+
+    def fetch(name, sink)
+      @fetch_lock.synchronize { @fetches << name }
+      return @on_fetch.call(name, sink) if @on_fetch
+
+      secret = @secrets[lookup(name)]
+      sink.set_text(secret.dup) if secret
+    end
+
+    private
+
+    def lookup(name) = @exact ? name : name.upcase(:ascii)
+  end
+
+  # A monotonic clock the test moves by hand.
+  class ManualClock
+    attr_reader :now
+
+    def initialize = @now = 1000.0
+    def advance(seconds) = @now += seconds
+    def to_proc = -> { @now }
+  end
+
+  def remote(matching = C::SecretNameMatching::EXACT, ring: HkdfGuardTest::FakeKeyRing.new, **)
+    FakeRemoteSecretCache.new(ring, matching, **)
+  end
 end
