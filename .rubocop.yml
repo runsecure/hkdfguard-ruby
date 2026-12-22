@@ -13,6 +13,9 @@ Style/StringLiterals:
   EnforcedStyle: double_quotes
 Layout/LineLength:
   Max: 120
+  # The native status texts, kept word for word and one per line as in the .NET source they mirror.
+  Exclude:
+    - "gems/hkdfguard-native-interop/lib/hkdfguard/native/interop/status_descriptions.rb"
 Metrics/MethodLength:
   Max: 40
 Metrics/ClassLength:

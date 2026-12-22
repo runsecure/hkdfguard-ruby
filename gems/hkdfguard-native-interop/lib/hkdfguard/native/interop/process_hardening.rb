@@ -35,13 +35,14 @@ module HkdfGuard
             raise ArgumentError, "Unknown process hardening option: #{options.inspect}."
           end
 
-          flags = options.anybits?(REQUIRE_PROTECTED_SIGNATURE) ? HkdfGuardNative::HARDEN_REQUIRE_PROTECTED_SIGNATURE : 0
+          require_signature = options.anybits?(REQUIRE_PROTECTED_SIGNATURE)
+          flags = require_signature ? HkdfGuardNative::HARDEN_REQUIRE_PROTECTED_SIGNATURE : 0
           status = (binding || HkdfGuardNative.binding).harden_process(flags)
           return if status == NativeStatus::OK
 
           description = StatusDescriptions.describe(status)
           meaning = description ? " (#{description})" : ""
-          raise Abstractions::InvalidOperationError, "Native process hardening failed with status #{status}#{meaning}."
+          raise InvalidOperationError, "Native process hardening failed with status #{status}#{meaning}."
         end
       end
     end

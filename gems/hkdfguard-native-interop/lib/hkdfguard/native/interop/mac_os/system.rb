@@ -137,10 +137,13 @@ module HkdfGuard
               raise IOError, "Could not read an entry of the access control list of '#{path}'."
             end
             return nil unless tag[0, 4].unpack1("l") == ACL_EXTENDED_ALLOW
-            return nil if function(LIB_SYSTEM, "acl_get_flag_np", [P, I], I).call(slot_value(flags), ACL_ENTRY_ONLY_INHERIT) == 1
+            return nil if function(LIB_SYSTEM, "acl_get_flag_np", [P, I], I).call(slot_value(flags),
+                                                                                  ACL_ENTRY_ONLY_INHERIT) == 1
 
             perms = slot_value(permissions)
-            granted = WRITE_RIGHTS.any? { |right| function(LIB_SYSTEM, "acl_get_perm_np", [P, I], I).call(perms, right) == 1 }
+            granted = WRITE_RIGHTS.any? do |right|
+              function(LIB_SYSTEM, "acl_get_perm_np", [P, I], I).call(perms, right) == 1
+            end
             granted ? grantee(entry) : nil
           end
 
@@ -151,7 +154,8 @@ module HkdfGuard
             begin
               id = Fiddle::Pointer.malloc(4, Fiddle::RUBY_FREE)
               type = Fiddle::Pointer.malloc(4, Fiddle::RUBY_FREE)
-              return AclWriteGrant::UNKNOWN if function(LIB_SYSTEM, "mbr_uuid_to_id", [P, P, P], I).call(guid, id, type).nonzero?
+              return AclWriteGrant::UNKNOWN if function(LIB_SYSTEM, "mbr_uuid_to_id", [P, P, P], I).call(guid, id,
+                                                                                                         type).nonzero?
 
               case type[0, 4].unpack1("l")
               when ID_TYPE_UID then AclWriteGrant.new(group: false, id: id[0, 4].unpack1("L"))
@@ -186,13 +190,16 @@ module HkdfGuard
             return status unless status.zero?
 
             references << slot_value(requirement)
-            function(SECURITY, "SecStaticCodeCheckValidity", [P, U, P], I).call(slot_value(code), flags, slot_value(requirement))
+            function(SECURITY, "SecStaticCodeCheckValidity", [P, U, P], I).call(slot_value(code), flags,
+                                                                                slot_value(requirement))
           ensure
             references.reverse_each { |reference| function(CORE_FOUNDATION, "CFRelease", [P], Fiddle::TYPE_VOID).call(reference) }
           end
 
           def pointer_slot
-            Fiddle::Pointer.malloc(Fiddle::SIZEOF_VOIDP, Fiddle::RUBY_FREE).tap { |slot| slot[0, Fiddle::SIZEOF_VOIDP] = "\0" * Fiddle::SIZEOF_VOIDP }
+            Fiddle::Pointer.malloc(Fiddle::SIZEOF_VOIDP, Fiddle::RUBY_FREE).tap do |slot|
+              slot[0, Fiddle::SIZEOF_VOIDP] = "\0" * Fiddle::SIZEOF_VOIDP
+            end
           end
 
           def slot_value(slot) = Fiddle::Pointer.new(slot[0, Fiddle::SIZEOF_VOIDP].unpack1("J"))

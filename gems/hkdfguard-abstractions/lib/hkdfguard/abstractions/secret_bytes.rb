@@ -95,12 +95,12 @@ module HkdfGuard
       @pointer
     end
 
-    # Copies string's bytes in at offset.
+    # Copies string's bytes in at offset, whatever its encoding, making no copy of its own.
     def write(string, offset = 0)
       size = string.bytesize
       raise ArgumentError, "The bytes don't fit the buffer." if offset.negative? || offset + size > bytesize
 
-      pointer[offset, size] = string.b if size.positive?
+      pointer[offset, size] = string if size.positive?
       self
     end
 

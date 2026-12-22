@@ -34,7 +34,8 @@ module HkdfGuard
         end
 
         def self.describe(type)
-          { symbolic_link: "symbolic link", directory: "directory", regular_file: "regular file" }.fetch(type, "special file")
+          { symbolic_link: "symbolic link", directory: "directory", regular_file: "regular file" }.fetch(type,
+                                                                                                         "special file")
         end
       end
 

@@ -1,6 +1,7 @@
 # Plan: a Ruby port of HkdfGuard
 
-Status: draft, 2026-12-21. Reference implementation: `hkdfguard-dotnet` at `d3d2c76`.
+Status: Phases 0–2 implemented, 2026-12-21 (see §7). Reference implementation: `hkdfguard-dotnet`
+at `d3d2c76`.
 
 ## 1. What is being ported
 
@@ -79,7 +80,8 @@ So:
 cross-port tests can name them: `CryptographicError`, `AuthenticationTagMismatchError` and
 `EncryptionLimitReachedError` (both `< CryptographicError`), `KeyNotFoundError` (`< KeyError`),
 `FormatError`, `InvalidDataError`, `ObjectDisposedError`, `UnauthorizedAccessError`,
-`PlatformNotSupportedError`, `SecurityError`. `ArgumentError` is Ruby's own. Messages are kept word
+`PlatformNotSupportedError`, `SecurityCheckError` (not `SecurityError`, which would shadow Ruby's
+own), `InvalidOperationError`, `FileNotFoundError`. `ArgumentError` is Ruby's own. Messages are kept word
 for word where .NET's tests pin them, and never carry key, plaintext, token or response bytes.
 
 **Interfaces.** Ruby has none; `IKeyRing`, `ICryptoProvider`, `IProtectedReadOnlyCache` and friends
@@ -236,3 +238,32 @@ store deferred — see §6).
 - **`OpenSSL::Provider` / key from a URI** needs openssl gem ≥ 3.2; to verify on Linux with tpm2.
 - **README discrepancy** in .NET: remote caches *do* remember misses (30 s, 1,024 names); Ruby
   follows the code. Worth fixing upstream.
+
+## 7. Progress
+
+### Done: Phases 0–2 (2026-12-21)
+
+Gems: `hkdfguard-diagnostics`, `hkdfguard-abstractions`, `hkdfguard-cryptoprovider-managed`,
+`hkdfguard-dataencryptionkey`, `hkdfguard-native-interop`, `hkdfguard-native`, and the
+`hkdfguard` meta-gem. Every gem is at 100% line and branch coverage, and RuboCop is clean.
+
+How far each part is verified:
+
+| Part | Verified by |
+|---|---|
+| Core crypto (Phase 1) | Unit tests; every AEAD vector and all 25 .NET corpus values decrypt. |
+| Native binding, provider, factory, errors | Unit tests against a fake library made of real C closures. |
+| macOS loader | Unit tests, plus integration against the installed 0.9.4 library: signature, pinned team, revocation, version 0.9.4, capabilities 13. Wrapped round trips under both algorithms and every pinned error code. |
+| Linux loader | Unit tests, plus Docker (`ruby:3.4`, aarch64): the real system calls, a full load of a stub library, and refusals for an unsafe `LD_LIBRARY_PATH`, a relative `LD_PRELOAD`, a group-writable library and a library owned by another user. Not yet run against a real `libhkdfguard1` with a TPM. |
+| Windows loader policy | Unit tests against a fake system on every OS: location and ACL rules, signer identity, PE header, version, revocation and the loaded-module check. |
+| Windows system layer (`windows/system.rb`) | **Unverified.** It has never run on Windows. Only its struct layouts are checked, against the x64 SDK sizes. Needs a Windows machine or CI runner before 1.0. |
+| `NativeSecretSource` | Unit tests only; it needs Linux with the secrets capability. |
+
+Process hardening: plain `apply` passes on macOS. Strict `apply`
+(`REQUIRE_PROTECTED_SIGNATURE`) fails with -20 under rbenv's unsigned Ruby, as §6 expects. The
+strict test is opt-in through `HKDFGUARD_TEST_PROCESS_HARDENING=1`.
+
+### Next
+
+Phase 3 (files, local caches, configuration), including the Windows `TrustedFile`. Then add a
+Windows CI runner to verify both Windows system layers.

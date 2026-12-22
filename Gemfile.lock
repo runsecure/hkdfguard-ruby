@@ -1,11 +1,4 @@
 PATH
-  remote: gems/hkdfguard-native-interop
-  specs:
-    hkdfguard-native-interop (0.9.4)
-      fiddle (>= 1.1)
-      hkdfguard-abstractions (= 0.9.4)
-
-PATH
   remote: gems/hkdfguard-abstractions
   specs:
     hkdfguard-abstractions (0.9.4)
@@ -35,6 +28,22 @@ PATH
       opentelemetry-api (~> 1.4)
 
 PATH
+  remote: gems/hkdfguard-native-interop
+  specs:
+    hkdfguard-native-interop (0.9.4)
+      fiddle (>= 1.1)
+      hkdfguard-abstractions (= 0.9.4)
+
+PATH
+  remote: gems/hkdfguard-native
+  specs:
+    hkdfguard-native (0.9.4)
+      hkdfguard-abstractions (= 0.9.4)
+      hkdfguard-cryptoprovider-managed (= 0.9.4)
+      hkdfguard-diagnostics (= 0.9.4)
+      hkdfguard-native-interop (= 0.9.4)
+
+PATH
   remote: gems/hkdfguard
   specs:
     hkdfguard (0.9.4)
@@ -42,6 +51,8 @@ PATH
       hkdfguard-cryptoprovider-managed (= 0.9.4)
       hkdfguard-dataencryptionkey (= 0.9.4)
       hkdfguard-diagnostics (= 0.9.4)
+      hkdfguard-native (= 0.9.4)
+      hkdfguard-native-interop (= 0.9.4)
 
 GEM
   remote: https://rubygems.org/
@@ -122,6 +133,7 @@ DEPENDENCIES
   hkdfguard-cryptoprovider-managed!
   hkdfguard-dataencryptionkey!
   hkdfguard-diagnostics!
+  hkdfguard-native!
   hkdfguard-native-interop!
   minitest (~> 5.25)
   rake (~> 13.2)

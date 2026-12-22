@@ -14,7 +14,8 @@ module HkdfGuard
       #   with ArgumentError before any native call.
       # - A call into a group the library lacks returns NOT_SUPPORTED without calling native code.
       # - Every input is copied into memory Ruby's collector never moves, as the call runs without the
-      #   interpreter lock; every output is allocated here, sized as the header says.
+      #   interpreter lock - or, when it is a SecretBuffer (a wrapped payload, say), used where it is;
+      #   every output is allocated here, sized as the header says.
       # - A count outside 0..capacity on OK breaks the native contract: the output is wiped and
       #   CryptographicError raised. On any other status the output is wiped and dropped.
       # - Plaintext is taken as HkdfGuard::Plaintext takes it, and wiped.
@@ -54,7 +55,7 @@ module HkdfGuard
         # hkdfguard_decrypt: the plaintext in value (ASCII, no NUL) as a SecretBuffer.
         def decrypt(service, key_file_path, algorithm, aad, value)
           strings(service: service, key_file_path: key_file_path) do |s, p|
-            open(NativeCapabilities::AEAD, "hkdfguard_decrypt", aad, value) do |a, a_len, v, v_len, out, len|
+            unseal(NativeCapabilities::AEAD, "hkdfguard_decrypt", aad, value) do |a, a_len, v, v_len, out, len|
               @api.decrypt(s, p, algorithm_value(algorithm), a, a_len, v, v_len, out, len)
             end
           end
@@ -76,7 +77,8 @@ module HkdfGuard
         def encrypt_wrapped(service, payload, algorithm, aad, plaintext)
           strings(service: service) do |s|
             with_input(payload) do |w, w_len|
-              seal(NativeCapabilities::WRAPPED, "hkdfguard_encrypt_wrapped", aad, plaintext) do |a, a_len, pt, pt_len, out, len|
+              seal(NativeCapabilities::WRAPPED, "hkdfguard_encrypt_wrapped", aad,
+                   plaintext) do |a, a_len, pt, pt_len, out, len|
                 @api.encrypt_wrapped(s, w, w_len, algorithm_value(algorithm), a, a_len, pt, pt_len, out, len)
               end
             end
@@ -87,7 +89,8 @@ module HkdfGuard
         def decrypt_wrapped(service, payload, algorithm, aad, value)
           strings(service: service) do |s|
             with_input(payload) do |w, w_len|
-              open(NativeCapabilities::WRAPPED, "hkdfguard_decrypt_wrapped", aad, value) do |a, a_len, v, v_len, out, len|
+              unseal(NativeCapabilities::WRAPPED, "hkdfguard_decrypt_wrapped", aad,
+                     value) do |a, a_len, v, v_len, out, len|
                 @api.decrypt_wrapped(s, w, w_len, algorithm_value(algorithm), a, a_len, v, v_len, out, len)
               end
             end
@@ -136,7 +139,7 @@ module HkdfGuard
 
         private
 
-        def has?(group) = NativeCapabilities.include?(@api.capabilities, group)
+        def has?(group) = NativeCapabilities.has?(@api.capabilities, group)
 
         def not_supported = Result.new(status: NativeStatus::NOT_SUPPORTED, output: nil)
 
@@ -157,7 +160,7 @@ module HkdfGuard
         end
 
         # Decrypts value into a SecretBuffer, sized for the largest plaintext a value that long holds.
-        def open(group, function, aad, value)
+        def unseal(group, function, aad, value)
           return not_supported unless has?(group)
 
           capacity = Abstractions::AeadValue.max_plaintext_length(value.bytesize)
@@ -172,14 +175,15 @@ module HkdfGuard
         # side to its contract.
         def call_out(capacity, function, secret:)
           output = SecretBuffer.new(capacity)
-          length = Fiddle::Pointer.malloc(4, Fiddle::RUBY_FREE)
-          length[0, 4] = [capacity].pack("l")
-          status = yield output.pointer, length
-          written = length[0, 4].unpack1("l")
-          complete(status, written, output, capacity, function, secret)
-        rescue StandardError
-          output&.close
-          raise
+          begin
+            length = Fiddle::Pointer.malloc(4, Fiddle::RUBY_FREE)
+            length[0, 4] = [capacity].pack("l")
+            status = yield output.pointer, length
+            complete(status, length[0, 4].unpack1("l"), output, capacity, function, secret)
+          rescue StandardError
+            output.close
+            raise
+          end
         end
 
         def complete(status, written, output, capacity, function, secret)
@@ -189,7 +193,8 @@ module HkdfGuard
           end
           if written.negative? || written > capacity
             raise CryptographicError,
-                  "#{function} reported #{written} bytes written into a #{capacity}-byte buffer; the result was discarded."
+                  "#{function} reported #{written} bytes written into a #{capacity}-byte buffer; the result was " \
+                  "discarded."
           end
 
           output.truncate(written)
@@ -202,8 +207,9 @@ module HkdfGuard
 
         # Yields each string as a NUL-terminated UTF-8 C string in unmovable memory.
         def strings(**named)
+          # Built up one by one, so the ensure closes those made before a later one is refused.
           buffers = []
-          named.each { |name, value| buffers << c_string(value, name) }
+          named.each { |name, value| buffers << c_string(value, name) } # rubocop:disable Style/MapIntoArray
           yield(*buffers.map(&:pointer))
         ensure
           buffers.each(&:close)
@@ -218,12 +224,17 @@ module HkdfGuard
           SecretBuffer.from(utf8.b << "\0")
         end
 
-        # Yields bytes copied into unmovable memory, and their length; wipes the copy after.
-        def with_input(bytes)
-          buffer = SecretBuffer.from(bytes.b, keep_source: true)
-          yield buffer.pointer, bytes.bytesize
-        ensure
-          buffer&.close
+        # Yields the input's memory and length: a SecretBuffer's own, or a String's bytes copied into
+        # unmovable memory (with no other copy made), wiped after.
+        def with_input(input)
+          return yield(input.pointer, input.bytesize) if input.is_a?(SecretBuffer)
+
+          buffer = SecretBuffer.from(input, keep_source: true)
+          begin
+            yield buffer.pointer, input.bytesize
+          ensure
+            buffer.close
+          end
         end
       end
     end

@@ -56,7 +56,7 @@ module HkdfGuard
 
         module_function
 
-        def include?(capabilities, group) = capabilities.allbits?(group)
+        def has?(capabilities, group) = capabilities.allbits?(group)
       end
     end
   end

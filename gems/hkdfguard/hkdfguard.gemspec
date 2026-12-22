@@ -10,6 +10,7 @@ Gem::Specification.new do |spec|
     description: "Installs HkdfGuard's core gems: the key ring, the managed and native crypto providers, " \
                  "and their shared types. Add the cache, configuration and secret-store gems as needed."
   )
-  %w[hkdfguard-abstractions hkdfguard-diagnostics hkdfguard-cryptoprovider-managed hkdfguard-dataencryptionkey]
+  %w[hkdfguard-abstractions hkdfguard-diagnostics hkdfguard-cryptoprovider-managed hkdfguard-dataencryptionkey
+     hkdfguard-native-interop hkdfguard-native]
     .each { |name| spec.add_dependency name, HkdfGuardGemspec::VERSION }
 end

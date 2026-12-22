@@ -35,7 +35,7 @@ module InteropTest
     end
 
     def api = I::FiddleApi.from_addresses(@closures.transform_values(&:to_i))
-    def binding = I::NativeBinding.new(api)
+    def native_binding = I::NativeBinding.new(api)
     def called?(short) = @calls.any? { |(name, _)| name == short }
   end
 

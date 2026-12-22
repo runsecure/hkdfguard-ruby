@@ -17,7 +17,7 @@ module HkdfGuard
         # :nocov:
 
         @gate = Mutex.new
-        @loaded = nil
+        @current = nil
 
         class << self
           # [LoadedLibrary, NativeBinding], loading and verifying the library on first use. Loads the
@@ -25,7 +25,7 @@ module HkdfGuard
           # :nocov:
           def current
             @gate.synchronize do
-              @loaded ||= begin
+              @current ||= begin
                 library = load
                 [library, NativeBinding.new(FiddleApi.from_handle(library.handle))]
               end
@@ -37,7 +37,7 @@ module HkdfGuard
           # tested on any platform.
           def load(platform = Platform.current, loaders = LOADERS, host_os: RbConfig::CONFIG["host_os"])
             loader = loaders[platform]
-            raise Abstractions::PlatformNotSupportedError, "HkdfGuard has no native library for '#{host_os}'." unless loader
+            raise PlatformNotSupportedError, "HkdfGuard has no native library for '#{host_os}'." unless loader
 
             loader.call
           end
