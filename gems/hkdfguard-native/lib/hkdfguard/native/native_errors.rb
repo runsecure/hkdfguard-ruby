@@ -15,11 +15,12 @@ module HkdfGuard
 
       # What fixes MemoryProtectionFailed on Windows when SessionUseVbsEnclave is not set: the library
       # locks 28 KiB per session (4 KiB more once per process), which the process's minimum working set
-      # limits.
+      # limits, and leaves raising it to the host: Interop::SessionMemory.reserve.
       WINDOWS_WORKING_SET_ADVICE = " On Windows this usually means the process's minimum working set is too " \
-                                   "small for the sessions it holds: before the first session, raise the " \
-                                   "process's maximum and then minimum working set by 4 KiB plus 28 KiB per " \
-                                   "session (SessionMaxSessions plus the wrapped-key sessions held at once)."
+                                   "small for the sessions it holds: before the first session, call " \
+                                   "HkdfGuard::Native::Interop::SessionMemory.reserve(sessions) with the " \
+                                   "sessions the process holds at once (SessionMaxSessions plus the native " \
+                                   "ephemeral keys held), which raises it by 4 KiB plus 28 KiB per session."
 
       FILE_INVALID = [S::FILE_TOO_SHORT, S::FILE_TOO_LONG, S::FILE_PLAINTEXT_KEY, S::FILE_MALFORMED].freeze
       PAYLOAD_REFUSED = [S::PAYLOAD_MALFORMED, S::PAYLOAD_UNSUPPORTED, S::KEK_FINGERPRINT_MISMATCH].freeze

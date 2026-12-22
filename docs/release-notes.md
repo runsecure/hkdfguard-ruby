@@ -21,6 +21,12 @@ holds the DEK. Each key uses AES-256-GCM or ChaCha20-Poly1305.
   `/Library/Application Support/HkdfGuard/keys`, on Linux `/etc/hkdfguard/keys` or
   `/var/lib/hkdfguard/keys`, and on Windows `%SystemDrive%\HkdfGuardKeys`, unless the policy names
   others.
+- **On Windows, room for the keys' locked memory.** The library locks 28 KiB of RAM for each open
+  key file or native ephemeral key, and Windows' default working set fits about six. A process
+  that holds more than two or three keys at once calls
+  `HkdfGuard::Native::Interop::SessionMemory.reserve(sessions)` (`hkdfguard-native-interop`) once at
+  startup; otherwise the key past what fits fails with `HkdfGuard::CryptographicError` (status -118,
+  `MemoryProtectionFailed`). See the README, "Locked session memory on Windows".
 
 ### Gems
 

@@ -16,7 +16,7 @@ Version 0.9.4. Ruby 3.3 or later, linked against OpenSSL 3.
 | `hkdfguard-abstractions` | HkdfGuard.Abstractions: `AeadValue`, `SecretBuffer`, errors, protected caches |
 | `hkdfguard-cryptoprovider-managed` | AES-256-GCM and ChaCha20-Poly1305 over OpenSSL |
 | `hkdfguard-dataencryptionkey` | `DataEncryptionKey`, `DataProtector`, `KeyRing` |
-| `hkdfguard-native-interop` | The verified loaders (macOS, Linux, Windows) and the Fiddle binding to the native library |
+| `hkdfguard-native-interop` | The verified loaders (macOS, Linux, Windows) and the Fiddle binding to the native library, `ProcessHardening`, and `SessionMemory` (Windows: room for the library's locked session memory) |
 | `hkdfguard-native` | `NativeCryptoProvider`, its factory, and `NativeSecretSource` |
 | `hkdfguard-securefile` | `TrustedFile` and `KeyFileTrust`: reads a file only from a location no untrusted account can write |
 | `hkdfguard-cache` | `ProtectedCache`, `ProtectedCacheCollection`, `FilePerSecretCache`, `RemoteSecretCache` and the JSON capture scanner |
@@ -73,6 +73,10 @@ Each value is bound to its key: one moved under another key fails authentication
 written as `enc::v<version>::<base64>`, by any port's `DataProtector` for
 `ProtectedConfigurationPurpose.for(key)`, or by a secrets pipeline.
 
+On Windows, a process that holds more than two or three keys at once (key files and native
+ephemeral keys together) first calls `HkdfGuard::Native::Interop::SessionMemory.reserve(sessions)`,
+once, before building a ring; see [Locked session memory on Windows](#locked-session-memory-on-windows).
+
 For development without the native library, `HkdfGuard::CryptoProvider::Managed::ManagedCryptoProviderFactory`
 and `.with_ephemeral_key(1)` give a ring whose key lives only in memory.
 
@@ -107,6 +111,48 @@ service provisioned beforehand. `HkdfGuard::Native::Interop::ProcessHardening.ap
 process in to the native library's hardening (no core dumps, no same-user debugger or memory access);
 its strict form needs a Hardened Runtime signature on the executable, which a stock `ruby` binary
 doesn't have.
+
+### Locked session memory on Windows
+
+The Windows library locks every open key's memory into RAM with `VirtualLock`, so it is never
+written to the page file: **28 KiB per session** (each key file, and each native ephemeral key),
+plus **4 KiB once per process**. Windows limits what a process may lock by its minimum working set,
+which starts at 200 KiB: about six sessions in a process that locks nothing else, fewer than the
+default `SessionMaxSessions` of 8. The library never raises it itself; the application does. If it
+doesn't, the session past what fits is refused with `MemoryProtectionFailed` (-118), which
+`KeyRingBuilder#build` raises as a `HkdfGuard::CryptographicError`. It depends on how many keys are
+open, so a process can run for weeks and then fail when a key rotation adds one.
+
+`HkdfGuard::Native::Interop::SessionMemory.reserve` raises the working set by what a number of
+sessions lock. Call it once, early in startup, before the first key ring is built:
+
+```ruby
+# SessionMaxSessions, plus the native ephemeral keys held at once
+HkdfGuard::Native::Interop::SessionMemory.reserve(8 + 2)
+```
+
+Count every session the process holds at once:
+
+- each key file, once per identity that uses it, up to the policy's `SessionMaxSessions` (8 by
+  default, at most 64). Rings over the same key file share its session, and the session outlives
+  the ring until it has gone unused for `SessionIdleSeconds` (15 minutes by default), so count a
+  key file a ring used recently as well as one in use.
+- each native ephemeral key held, up to `SessionMaxWrappedSessions` (16 by default, at most 256).
+  Its session ends when its ring closes. Managed ephemeral keys lock nothing.
+
+Sizing for the policy's limits (`8 + 16` by default) covers anything the library will open. Add
+room for anything else the process locks. Each call adds to what earlier calls reserved, so call it
+once. A process that holds no more than two or three keys at once doesn't need it.
+
+It raises the maximum working set and then the minimum, keeping both limits soft, as they are by
+default: Windows doesn't hold the process to them, and only locked pages are guaranteed to stay in
+RAM. It needs the "Increase a process working set" right (`SeIncreaseWorkingSetPrivilege`), which
+Windows grants to Users by default; if Windows refuses, it raises `HkdfGuard::InvalidOperationError`
+and changes nothing. `SessionMemory.bytes_for(sessions)` gives the number of bytes it adds.
+
+On Linux and macOS it does nothing, so cross-platform code can call it unconditionally. There the
+library locks with `mlock`, bounded by `RLIMIT_MEMLOCK`, which the service's configuration sets
+(`LimitMEMLOCK=` in a systemd unit), not the process.
 
 ## What Ruby can't promise
 

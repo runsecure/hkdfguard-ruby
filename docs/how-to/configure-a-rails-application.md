@@ -43,6 +43,16 @@ HKDFGUARD_SECRETS = HkdfGuard::EncryptedConfiguration::ProtectedConfiguration.ne
 `validate!` raises `HkdfGuard::Options::ValidationError`, listing every problem, so a bad setting
 stops the application at boot rather than at the first secret it reads.
 
+On Windows, an application whose rings hold more than two or three keys at once (key files and
+native ephemeral keys together) makes room for their locked memory first, above the ring:
+
+```ruby
+# SessionMaxSessions, plus the native ephemeral keys held at once; does nothing on Linux and macOS
+HkdfGuard::Native::Interop::SessionMemory.reserve(8 + 2)
+```
+
+See "Locked session memory on Windows" in the README for how to count.
+
 ## Reading a secret
 
 ```ruby

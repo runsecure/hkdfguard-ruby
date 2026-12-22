@@ -87,35 +87,10 @@ module HkdfGuardTest
     TEST_SESSIONS = 32
 
     # The Windows library locks 28 KiB of RAM per session, plus 4 KiB once, within the process's
-    # minimum working set, which starts at about six sessions' worth and which the library never
-    # raises; past it a session fails with MemoryProtectionFailed (-118). Before the first session,
-    # raise the maximum and then the minimum working set for TEST_SESSIONS, keeping both limits soft,
-    # as the Go integration tests and the Python port's NativeSessionMemory.reserve do. Elsewhere,
-    # nothing: Linux and macOS bound locking by RLIMIT_MEMLOCK.
-    def self.reserve_session_memory
-      return unless HkdfGuard::Native::Interop::Platform.current == :windows
-
-      system = HkdfGuard::Native::Interop::Windows::System.new
-      pointer = Fiddle::TYPE_VOIDP
-      size = Fiddle::TYPE_SIZE_T
-      process = system.call("kernel32", "GetCurrentProcess", [], pointer)
-      slots = Array.new(3) { Fiddle::Pointer.malloc(Fiddle::SIZEOF_SIZE_T, Fiddle::RUBY_FREE) }
-      if system.call("kernel32", "GetProcessWorkingSetSizeEx", [pointer] * 4, Fiddle::TYPE_INT, process, *slots).zero?
-        raise "GetProcessWorkingSetSizeEx failed (error #{Fiddle.win32_last_error})"
-      end
-
-      minimum, maximum = slots.first(2).map { _1[0, Fiddle::SIZEOF_SIZE_T].unpack1("J") }
-      more = (4 + (28 * TEST_SESSIONS)) * 1024
-      soft = 0x2 | 0x8 # QUOTA_LIMITS_HARDWS_MIN_DISABLE | QUOTA_LIMITS_HARDWS_MAX_DISABLE
-      set = lambda do |min, max|
-        system.call("kernel32", "SetProcessWorkingSetSizeEx", [pointer, size, size, -Fiddle::TYPE_INT],
-                    Fiddle::TYPE_INT, process, min, max, soft)
-      end
-      # The maximum first: a minimum above the maximum is refused.
-      return unless set.call(minimum, maximum + more).zero? || set.call(minimum + more, maximum + more).zero?
-
-      raise "SetProcessWorkingSetSizeEx failed (error #{Fiddle.win32_last_error})"
-    end
+    # minimum working set, and leaves raising it to the host; past it a session fails with
+    # MemoryProtectionFailed (-118). The tests, as the host, reserve room once before their first
+    # session, with the call the README tells applications to make. Elsewhere it does nothing.
+    def self.reserve_session_memory = HkdfGuard::Native::Interop::SessionMemory.reserve(TEST_SESSIONS)
 
     def self.warm_up(service)
       @warm_up ||= begin

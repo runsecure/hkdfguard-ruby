@@ -83,6 +83,7 @@ class NativeErrorsTest < Minitest::Test
 
     assert_includes windows,
                     "SessionRequireLockedMemory / SessionUseVbsEnclave demand.#{E::WINDOWS_WORKING_SET_ADVICE} "
+    assert_includes windows, "call HkdfGuard::Native::Interop::SessionMemory.reserve(sessions) with the sessions"
   end
 
   def test_key_statuses

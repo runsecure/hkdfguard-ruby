@@ -254,6 +254,26 @@ module HkdfGuard
 
           def close_library(handle) = handle.close
 
+          # This process's working set as [minimum, maximum, flags] (GetProcessWorkingSetSizeEx), or nil
+          # when Windows won't say; last_error says why. For SessionMemory.
+          def working_set
+            slots = Array.new(3) { Fiddle::Pointer.malloc(POINTER, Fiddle::RUBY_FREE) }
+            return nil if call("kernel32", "GetProcessWorkingSetSizeEx", [P, P, P, P], I, current_process,
+                               *slots).zero?
+
+            [read_ptr(slots[0], 0), read_ptr(slots[1], 0), read_dword(slots[2], 0)]
+          end
+
+          # Sets this process's working set (SetProcessWorkingSetSizeEx); false when Windows refuses,
+          # last_error says why. For SessionMemory.
+          def set_working_set(minimum, maximum, flags)
+            !call("kernel32", "SetProcessWorkingSetSizeEx", [P, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_SIZE_T, U], I,
+                  current_process, minimum, maximum, flags).zero?
+          end
+
+          # The thread's last Windows error, as of the latest call through Fiddle.
+          def last_error = Fiddle.respond_to?(:win32_last_error) ? Fiddle.win32_last_error : "unknown"
+
           def call(library, name, arguments, result, *values)
             @functions ||= {}
             function = @functions[name] ||= Fiddle::Function.new(dll(library)[name], arguments, result, ABI,
@@ -420,7 +440,8 @@ module HkdfGuard
           def read_dword(pointer, offset) = pointer[offset, 4].unpack1("V")
           def write_ptr(pointer, offset, value) = pointer[offset, POINTER] = [value].pack("J")
           def write_dword(pointer, offset, value) = pointer[offset, 4] = [value].pack("V")
-          def last_error = Fiddle.respond_to?(:win32_last_error) ? Fiddle.win32_last_error : "unknown"
+          # GetCurrentProcess's pseudo-handle, which needs no closing.
+          def current_process = call("kernel32", "GetCurrentProcess", [], P)
         end
         # :nocov:
       end
