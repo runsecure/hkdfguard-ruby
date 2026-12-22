@@ -1,0 +1,52 @@
+plugins:
+  - rubocop-minitest
+
+AllCops:
+  TargetRubyVersion: 3.3
+  NewCops: enable
+  SuggestExtensions: false
+  Exclude:
+    - "vendor/**/*"
+    - "gems/*/lib/hkdfguard/integration/hashicorp_vault/generated/**/*"
+
+Style/StringLiterals:
+  EnforcedStyle: double_quotes
+Layout/LineLength:
+  Max: 120
+Metrics/MethodLength:
+  Max: 40
+Metrics/ClassLength:
+  Max: 400
+Metrics/ModuleLength:
+  Max: 300
+Metrics/AbcSize:
+  Max: 45
+  Exclude:
+    - "**/test/**/*"
+Metrics/CyclomaticComplexity:
+  Max: 15
+Metrics/PerceivedComplexity:
+  Max: 15
+Metrics/ParameterLists:
+  Max: 8
+Metrics/BlockLength:
+  Exclude:
+    - "**/test/**/*"
+    - "Rakefile"
+Naming/PredicateMethod:
+  Enabled: false
+Style/Documentation:
+  Exclude:
+    - "**/test/**/*"
+
+# Tests check a behaviour's whole contract in one place, as the .NET tests do.
+Minitest/MultipleAssertions:
+  Enabled: false
+Style/OneClassPerFile:
+  Exclude:
+    - "**/test/**/*"
+# Set for every gem by gemspec_helper.rb, which RuboCop can't follow.
+Gemspec/RequireMFA:
+  Enabled: false
+Gemspec/RequiredRubyVersion:
+  Enabled: false

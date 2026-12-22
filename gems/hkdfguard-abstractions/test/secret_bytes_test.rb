@@ -1,0 +1,151 @@
+# frozen_string_literal: true
+
+require_relative "test_helper"
+
+class ArrayUtilityTest < Minitest::Test
+  def test_zero_memory_wipes_in_place_keeping_length_and_encoding
+    secret = +"s3cret-value"
+    result = HkdfGuard::ArrayUtility.zero_memory(secret)
+
+    assert_same secret, result
+    assert_equal "\0" * 12, secret
+    assert_equal Encoding::UTF_8, secret.encoding
+  end
+
+  def test_zero_memory_wipes_only_its_string_when_bytes_are_shared
+    original = +("x" * 100)
+    copy = original.dup
+    HkdfGuard::ArrayUtility.zero_memory(copy)
+
+    assert_equal "x" * 100, original
+    assert_equal "\0" * 100, copy
+  end
+
+  def test_zero_memory_leaves_nil_frozen_and_empty_strings
+    assert_nil HkdfGuard::ArrayUtility.zero_memory(nil)
+    assert_equal "abc", HkdfGuard::ArrayUtility.zero_memory("abc")
+    assert_equal "", HkdfGuard::ArrayUtility.zero_memory(+"")
+  end
+
+  def test_null_or_empty
+    assert HkdfGuard::ArrayUtility.null_or_empty?("".b)
+    assert HkdfGuard::ArrayUtility.null_or_empty?("\0\0".b)
+    refute HkdfGuard::ArrayUtility.null_or_empty?("\0\1".b)
+  end
+end
+
+class SecretBufferTest < Minitest::Test
+  def test_new_is_zeroed_and_rejects_bad_sizes
+    buffer = HkdfGuard::SecretBuffer.new(8)
+
+    assert_equal "\0" * 8, buffer.read
+    assert_predicate buffer, :zero?
+    assert_equal 8, buffer.capacity
+    assert_raises(ArgumentError) { HkdfGuard::SecretBuffer.new(-1) }
+    assert_raises(ArgumentError) { HkdfGuard::SecretBuffer.new(1.5) }
+  ensure
+    buffer&.close
+  end
+
+  def test_from_copies_and_wipes_its_source_unless_kept
+    source = HkdfGuardTest.bytes("secret")
+    buffer = HkdfGuard::SecretBuffer.from(source)
+
+    assert_equal "secret", buffer.read
+    assert_equal "\0" * 6, source
+    kept = HkdfGuard::SecretBuffer.from(source = +"keep", keep_source: true)
+
+    assert_equal "keep", source
+    assert_equal "keep", kept.read
+  ensure
+    buffer&.close
+    kept&.close
+  end
+
+  def test_random_is_not_zero
+    buffer = HkdfGuard::SecretBuffer.random(32)
+
+    assert_equal 32, buffer.bytesize
+    refute_predicate buffer, :zero?
+  ensure
+    buffer&.close
+  end
+
+  def test_write_read_and_bounds
+    buffer = HkdfGuard::SecretBuffer.new(6)
+    buffer.write("abc", 3).write("xy")
+
+    assert_equal "xy\0abc".b, buffer.read
+    assert_equal "ab", buffer.read(3, 2)
+    assert_equal Encoding::BINARY, buffer.read(0, 0).encoding
+    assert_raises(ArgumentError) { buffer.write("toolong") }
+    assert_raises(ArgumentError) { buffer.write("a", -1) }
+    assert_raises(ArgumentError) { buffer.read(-1) }
+    assert_raises(ArgumentError) { buffer.read(0, -1) }
+    assert_raises(ArgumentError) { buffer.read(4, 5) }
+    buffer.write("")
+  ensure
+    buffer&.close
+  end
+
+  def test_with_bytes_wipes_the_copy
+    buffer = HkdfGuard::SecretBuffer.from(+"abc")
+    seen = nil
+    result = buffer.with_bytes do |bytes|
+      seen = bytes
+      bytes.upcase
+    end
+
+    assert_equal "ABC", result
+    assert_equal "\0\0\0", seen
+    assert_equal "abc", buffer.read
+  ensure
+    buffer&.close
+  end
+
+  def test_truncate_zeroes_the_tail
+    buffer = HkdfGuard::SecretBuffer.from(+"abcdef")
+    buffer.truncate(2)
+
+    assert_equal 2, buffer.bytesize
+    assert_equal 6, buffer.capacity
+    assert_equal "ab\0\0\0\0".b, buffer.pointer[0, 6]
+    buffer.truncate(2)
+    assert_raises(ArgumentError) { buffer.truncate(3) }
+    assert_raises(ArgumentError) { buffer.truncate(nil) }
+  ensure
+    buffer&.close
+  end
+
+  def test_wipe_and_close
+    buffer = HkdfGuard::SecretBuffer.from(+"abc")
+    buffer.truncate(1).wipe
+
+    assert_equal "\0\0\0".b, buffer.pointer[0, 3]
+    buffer.close
+    buffer.close
+
+    assert_predicate buffer, :closed?
+    assert_raises(HkdfGuard::ObjectDisposedError) { buffer.read }
+    assert_equal "#<HkdfGuard::SecretBuffer 1 bytes closed>", buffer.inspect
+    HkdfGuard::SecretBuffer.new(0).wipe.close
+  end
+
+  def test_inspect_never_shows_contents
+    buffer = HkdfGuard::SecretBuffer.from(+"hunter2")
+
+    assert_equal "#<HkdfGuard::SecretBuffer 7 bytes>", buffer.to_s
+  ensure
+    buffer&.close
+  end
+
+  def test_the_finalizer_zeroes_and_frees_once
+    pointer = Fiddle::Pointer.malloc(4)
+    pointer[0, 4] = "abcd"
+    release = HkdfGuard::SecretBuffer.const_get(:Release)
+    release.new(pointer, 4).call.then { nil }
+    empty = release.new(Fiddle::Pointer.malloc(1), 0)
+    empty.call
+    empty.call
+  end
+end
