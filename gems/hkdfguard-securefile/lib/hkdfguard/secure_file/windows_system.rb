@@ -21,6 +21,12 @@ module HkdfGuard
 
       # A file opened through CreateFileW, read as IO#read reads.
       class OpenFile
+        # The Fiddle types WindowsSystem inherits: a nested class's constant lookup doesn't reach its
+        # enclosing class's superclass, so they are named here.
+        P = WindowsSystem::P
+        U = WindowsSystem::U
+        I = WindowsSystem::I
+
         attr_reader :handle
 
         def initialize(system, handle)
@@ -71,7 +77,8 @@ module HkdfGuard
       # it open for writing, and no one can open it for writing while this is open.
       def open(full_path)
         handle = call("kernel32", "CreateFileW", [P, U, U, P, U, U, P], P, wide(full_path), GENERIC_READ,
-                      FILE_SHARE_READ, nil, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nil).to_i
+                      FILE_SHARE_READ, nil, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nil).to_i & INVALID_HANDLE
+        # Fiddle::Pointer#to_i is signed: INVALID_HANDLE_VALUE comes back as -1, hence the mask.
         return OpenFile.new(self, handle) unless handle == INVALID_HANDLE
 
         error = last_error

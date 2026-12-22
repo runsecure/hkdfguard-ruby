@@ -52,6 +52,13 @@ class TrustedFileTest < Minitest::Test
 
   # Real files
 
+  def windows? = I::Platform.current == :windows
+
+  # path as an error names it: on Windows the full path, with backslashes.
+  def as_reported(path) = windows? ? path.tr("/", "\\") : path
+
+  def unix_system_only = (skip "UnixSystem is Linux's and macOS's" if windows?)
+
   def test_reads_a_file_with_its_owner_trusted
     path = write("secret.txt", "s3cret")
 
@@ -60,11 +67,16 @@ class TrustedFileTest < Minitest::Test
   end
 
   def test_a_file_the_user_owns_is_refused_by_default
-    skip "root owns, and so trusts, the test folder" if Process.euid.zero?
+    skip "root owns, and so trusts, the test folder" if root?
     path = write("secret.txt", "s3cret")
     error = assert_raises(HkdfGuard::UnauthorizedAccessError) { TF.read(path, SF::KeyFileTrust::ADMINISTRATORS_ONLY, 100) }
 
-    assert_match(/is owned by uid #{Process.euid}, not root or a trusted user/, error.message)
+    if windows?
+      # This account owns the file, or holds write rights on it through the home folder's entries.
+      assert_match(/is not trusted: .*(is owned by|grants .* to)/, error.message)
+    else
+      assert_match(/is owned by uid #{Process.euid}, not root or a trusted user/, error.message)
+    end
   end
 
   def test_over_the_limit_is_refused_without_parsing
@@ -81,51 +93,66 @@ class TrustedFileTest < Minitest::Test
   end
 
   def test_a_root_owned_system_file_is_read
-    assert_operator TF.read("/etc/hosts", SF::KeyFileTrust::ADMINISTRATORS_ONLY, 1 << 20).bytesize, :positive?
+    hosts = windows? ? File.join(ENV.fetch("SystemRoot"), "System32", "drivers", "etc", "hosts") : "/etc/hosts"
+
+    assert_operator TF.read(hosts, SF::KeyFileTrust::ADMINISTRATORS_ONLY, 1 << 20).bytesize, :positive?
   end
 
   def test_a_file_under_the_shared_temp_directory_is_refused
-    error = assert_raises(HkdfGuard::UnauthorizedAccessError) do
-      TF.read("/tmp/hkdfguard-never-there", SF::KeyFileTrust.new(unix_user_ids: [Process.euid]), 10)
+    if windows?
+      # Windows has no one shared temporary folder; a folder Everyone may write in stands for one.
+      path = write("shared/secret.txt", "x")
+      allow_others_to_write(File.dirname(path))
+      error = assert_raises(HkdfGuard::UnauthorizedAccessError) { TF.read(path, me, 10) }
+
+      assert_match(/grants .* to Everyone|S-1-1-0/, error.message)
+    else
+      error = assert_raises(HkdfGuard::UnauthorizedAccessError) do
+        TF.read("/tmp/hkdfguard-never-there", SF::KeyFileTrust.new(unix_user_ids: [Process.euid]), 10)
+      end
+      assert_match(/is writable by every user|is a symbolic link owned by|is owned by uid/, error.message)
     end
-    assert_match(/is writable by every user|is a symbolic link owned by|is owned by uid/, error.message)
   end
 
   def test_a_missing_file_is_not_found
     error = assert_raises(HkdfGuard::FileNotFoundError) { TF.read(File.join(@dir, "missing"), me, 10) }
 
-    assert_equal File.join(@dir, "missing"), error.path
+    assert_equal as_reported(File.join(@dir, "missing")), error.path
   end
 
   def test_a_group_or_world_writable_file_is_refused
-    path = write("open.txt", "x", mode: 0o666)
+    path = write("open.txt", "x")
+    allow_others_to_write(path)
     error = assert_raises(HkdfGuard::UnauthorizedAccessError) { TF.read(path, me, 10) }
 
-    assert_match(/is writable by every user/, error.message)
+    assert_match(windows? ? /grants .* to Everyone|S-1-1-0/ : /is writable by every user/, error.message)
   end
 
   def test_a_file_locked_for_writing_is_refused
     path = write("locked.txt", "x")
-    File.open(path, "r") do |writer|
-      writer.flock(File::LOCK_EX)
+    # An exclusive lock on Linux and macOS; on Windows, a handle open for writing.
+    File.open(path, windows? ? "r+" : "r") do |writer|
+      writer.flock(File::LOCK_EX) unless windows?
       error = assert_raises(IOError) { TF.read(path, me, 10) }
 
-      assert_equal "The process cannot access the file '#{path}' because it is being used by another process.",
-                   error.message
+      assert_equal "The process cannot access the file '#{as_reported(path)}' because it is being used by another " \
+                   "process.", error.message
     end
   end
 
   def test_open_maps_errors
+    unix_system_only
     system = SF::UnixSystem.new
     assert_raises(HkdfGuard::FileNotFoundError) { system.open(File.join(@dir, "missing"), "missing") }
     path = write("unreadable.txt", "x", mode: 0o000)
-    skip "root reads any file" if Process.euid.zero?
+    skip "root reads any file" if root?
 
     error = assert_raises(HkdfGuard::UnauthorizedAccessError) { system.open(path, "unreadable.txt") }
     assert_equal "Access to the path 'unreadable.txt' is denied.", error.message
   end
 
   def test_status_maps_errors
+    unix_system_only
     system = SF::UnixSystem.new(macos: false)
 
     assert_nil system.status(File.join(@dir, "missing"))
@@ -135,13 +162,14 @@ class TrustedFileTest < Minitest::Test
     assert_nil system.read_link(File.join(@dir, "f"))
     locked = File.join(@dir, "locked")
     Dir.mkdir(locked, 0o000)
-    skip "root looks anywhere" if Process.euid.zero?
+    skip "root looks anywhere" if root?
 
     error = assert_raises(HkdfGuard::UnauthorizedAccessError) { system.status(File.join(locked, "x")) }
     assert_equal "This account may not look up '#{locked}/x' (EACCES).", error.message
   end
 
   def test_status_reads_acl_grants_on_macos_but_not_for_links
+    unix_system_only
     reader = Object.new
     def reader.acl_write_grants(_path) = [HkdfGuard::Native::Interop::AclWriteGrant.new(group: true, id: 12)]
     system = SF::UnixSystem.new(macos: true, acl_reader: reader)

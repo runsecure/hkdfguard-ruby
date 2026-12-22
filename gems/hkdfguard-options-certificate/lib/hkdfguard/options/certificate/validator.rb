@@ -56,7 +56,7 @@ module HkdfGuard
                    "KEY PEM file instead (tpm2-openssl writes one with 'openssl genpkey -provider tpm2 ... -out " \
                    "key.pem')."
           end
-          return nil if absolute?(key_uri.delete_prefix("file:"))
+          return nil if absolute?(key_uri.delete_prefix("file:"), :linux)
 
           "Linux.KeyUri must be a \"pkcs11:\" URI or the absolute path of a key file the provider decodes (a TSS2 " \
             "PRIVATE KEY PEM, for tpm2), not '#{key_uri}'."

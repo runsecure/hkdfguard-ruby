@@ -27,8 +27,10 @@ class ApplyToTest < Minitest::Test
       assert_equal [0, 1, 2], ring.versions
       assert_equal 2, ring.current_version
     end
-    assert_equal([["com.example.orders", "/etc/hkdfguard/v0.key", A::AeadAlgorithm::AES_256_GCM],
-                  ["com.example.orders", "/etc/hkdfguard/v1.key", A::AeadAlgorithm::CHACHA20_POLY1305]],
+    # The builder opens each key file by its full path, which on Windows starts with the drive.
+    assert_equal([["com.example.orders", File.expand_path("/etc/hkdfguard/v0.key"), A::AeadAlgorithm::AES_256_GCM],
+                  ["com.example.orders", File.expand_path("/etc/hkdfguard/v1.key"),
+                   A::AeadAlgorithm::CHACHA20_POLY1305]],
                  factory.opened.sort_by { |_, path, _| path })
   end
 

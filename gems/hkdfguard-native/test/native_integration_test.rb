@@ -2,6 +2,7 @@
 
 require_relative "test_helper"
 require_relative "../../../test/support/native_environment"
+require_relative "../../../test/support/trusted_folder"
 require "hkdfguard/data_encryption_key"
 
 # The runtime end to end against the installed native library and a provisioned service: key files
@@ -110,7 +111,7 @@ class NativeIntegrationTest < Minitest::Test
     assert_raises(HkdfGuard::FileNotFoundError) { @factory.open_key_file(@service, missing, AES) }
 
     loose = Host.new_key_file(@service)
-    File.chmod(0o666, loose)
+    HkdfGuardTest::TrustedFolder.allow_others_to_write(loose)
     assert_raises(HkdfGuard::UnauthorizedAccessError) { @factory.open_key_file(@service, loose, AES) }
 
     Dir.mktmpdir do |outside|

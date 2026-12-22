@@ -82,14 +82,16 @@ class KeyRingBuilderTest < Minitest::Test
     Gem.stub(:win_platform?, true) do
       assert_raises(HkdfGuard::InvalidOperationError) { builder.build }
     end
-    builder.build { |ring| assert_equal [1, 2], ring.versions }
+    Gem.stub(:win_platform?, false) do
+      builder.build { |ring| assert_equal [1, 2], ring.versions }
+    end
   end
 
   def test_one_key_file_at_two_versions_is_refused
     builder = DekTest.builder.with_service_name("svc").with_key_file(1, "/keys/a").with_key_file(2, "/keys/../keys/a")
     error = assert_raises(HkdfGuard::InvalidOperationError) { builder.build }
 
-    assert_equal "Key file '/keys/a' is registered at versions 1 and 2; " \
+    assert_equal "Key file '#{File.expand_path('/keys/a')}' is registered at versions 1 and 2; " \
                  "each key file holds one DEK and belongs at one version.", error.message
   end
 
@@ -119,7 +121,7 @@ class KeyRingBuilderTest < Minitest::Test
     end
 
     assert_equal :result, result
-    assert_equal [[:open_key_file, "svc", "/k/v1.key", CHACHA],
+    assert_equal [[:open_key_file, "svc", File.expand_path("/k/v1.key"), CHACHA],
                   [:open_key_file, "svc", File.expand_path("rel/v2.key"), AES],
                   [:create_ephemeral, CHACHA], [:create_ephemeral, AES]], factory.calls
   end

@@ -9,7 +9,8 @@ class CertificateOptionsLoaderTest < Minitest::Test
   NOW = Time.utc(2026, 6, 1, 12)
   DAY = 86_400
 
-  def loader(passwords: nil, platform: :linux, store: nil, clock: -> { Time.now }, **)
+  # On this host's platform by default: the files the tests write carry its paths.
+  def loader(passwords: nil, platform: C.platform, store: nil, clock: -> { Time.now }, **)
     C::CertificateOptionsLoader.new(passwords: passwords, clock: clock, file_trust: me, platform: platform,
                                     store_reader: store, **)
   end
@@ -346,9 +347,19 @@ class CertificateOptionsLoaderTest < Minitest::Test
     C::CertificateOptions.new(
       require_private_key: require_private_key,
       linux: C::LinuxOpenSslProviderOptions.new(provider: provider,
-                                                key_uri: key_uri || write("server.key", server.key_pem),
-                                                certificate_file: write("server.pem", server.pem))
+                                                key_uri: key_uri || linux_path(write("server.key", server.key_pem)),
+                                                certificate_file: linux_path(write("server.pem", server.pem)))
     )
+  end
+
+  # A file's path as a Linux source names it. On Windows its drive-relative form ("/Users/..."): absolute
+  # by Linux's rules, and still the same file while the working directory is on that drive.
+  def linux_path(path)
+    return path unless Gem.win_platform?
+
+    drive = path[/\A[A-Za-z]:/]
+    skip "The test files' drive isn't the working directory's" unless File.expand_path("/").start_with?(drive)
+    path.delete_prefix(drive)
   end
 
   def test_a_linux_certificate_alone_is_read_from_its_file
@@ -359,7 +370,8 @@ class CertificateOptionsLoaderTest < Minitest::Test
   end
 
   def test_a_linux_key_is_read_through_its_providers_decoder
-    loaded = loader(platform: :linux).load(linux_options(key_uri: "file:#{write('server.key', server.key_pem)}"))
+    key_uri = "file:#{linux_path(write('server.key', server.key_pem))}"
+    loaded = loader(platform: :linux).load(linux_options(key_uri: key_uri))
 
     assert loaded.certificate.check_private_key(loaded.private_key)
     assert_includes OpenSSL::Provider.provider_names, "default"
@@ -426,15 +438,14 @@ class CertificateOptionsLoaderTest < Minitest::Test
   end
 
   def test_certificate_and_key_files_are_refused_where_others_than_the_trusted_could_have_written_them
-    skip "root may write anywhere, so nothing is untrusted" if Process.euid.zero?
+    skip "root may write anywhere, so nothing is untrusted" if root?
 
     options = pem_options(server.key_pem, password_secret_name: nil)
-    File.chmod(0o666, options.file.key_path)
-    assert_raises(HkdfGuard::UnauthorizedAccessError) { loader.load(options) }
-
-    others = C::CertificateOptionsLoader.new(platform: :linux)
-    File.chmod(0o600, options.file.key_path)
+    others = C::CertificateOptionsLoader.new
     assert_raises(HkdfGuard::UnauthorizedAccessError) { others.load(options) }
+
+    allow_others_to_write(options.file.key_path)
+    assert_raises(HkdfGuard::UnauthorizedAccessError) { loader.load(options) }
   end
 
   def test_a_loaded_certificate_configures_a_tls_context

@@ -9,7 +9,8 @@ module HkdfGuardTest
   module TrustedFolder
     def setup
       super
-      home = Etc.getpwuid(Process.euid).dir
+      # Windows has no passwd entry; its home folder admits only SYSTEM, Administrators and the account.
+      home = Gem.win_platform? ? Dir.home : Etc.getpwuid(Process.euid).dir
       @dir = File.join(home, ".hkdfguard", "ruby-tests", "files-#{Process.pid}-#{rand(1 << 32).to_s(16)}")
       FileUtils.mkdir_p(@dir, mode: 0o700)
       File.chmod(0o700, File.dirname(@dir))
@@ -30,7 +31,36 @@ module HkdfGuardTest
       path
     end
 
-    # Trusts this account, which owns the folder.
-    def me = HkdfGuard::SecureFile::KeyFileTrust.new(unix_user_ids: [Process.euid])
+    # Whether this is root on Linux or macOS, which owns and reads everything. (Windows reports an
+    # euid of 0 for every account.)
+    def root? = !Gem.win_platform? && Process.euid.zero?
+
+    def allow_others_to_write(path) = TrustedFolder.allow_others_to_write(path)
+
+    # Lets everyone write path: world-writable on Linux and macOS, an Allow entry for Everyone on
+    # Windows (where a mode only sets the read-only attribute).
+    def self.allow_others_to_write(path)
+      return File.chmod(0o666, path) unless Gem.win_platform?
+
+      output = IO.popen(["icacls", path.tr("/", "\\"), "/grant", "*S-1-1-0:(W)"], err: %i[child out], &:read)
+      raise "icacls failed: #{output}" unless Process.last_status.success?
+    end
+
+    # Trusts this account, which owns the folder: by its user id, and on Windows by its SID.
+    def me
+      HkdfGuard::SecureFile::KeyFileTrust.new(windows_principals: TrustedFolder.windows_principals,
+                                              unix_user_ids: [Process.euid])
+    end
+
+    # [this account's SID] on Windows, [] elsewhere.
+    def self.windows_principals
+      return [] unless Gem.win_platform?
+
+      @windows_principals ||= begin
+        output = IO.popen(%w[whoami /user /fo csv /nh], &:read)
+        sid = output[/S-1-[\d-]+/] or raise "whoami /user printed no SID: #{output.inspect}"
+        [sid].freeze
+      end
+    end
   end
 end

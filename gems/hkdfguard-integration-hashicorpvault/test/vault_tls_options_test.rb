@@ -84,7 +84,7 @@ class VaultTlsOptionsTest < Minitest::Test
   end
 
   def test_untrusted_file_is_refused
-    skip "root owns, and so trusts, the test folder" if Process.euid.zero?
+    skip "root owns, and so trusts, the test folder" if root?
     file = write("ca.pem", Certs.ca.pem)
 
     assert_match(/\ACould not read #{Regexp.escape(file)}: /, refusal(O.new(server_certificate_file: file)))

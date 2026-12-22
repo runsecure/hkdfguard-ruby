@@ -83,9 +83,46 @@ module HkdfGuardTest
       NativeIntegration.warm_up(@service)
     end
 
+    # Sessions a test run may hold at once: key files and native ephemeral keys some tests leave open.
+    TEST_SESSIONS = 32
+
+    # The Windows library locks 28 KiB of RAM per session, plus 4 KiB once, within the process's
+    # minimum working set, which starts at about six sessions' worth and which the library never
+    # raises; past it a session fails with MemoryProtectionFailed (-118). Before the first session,
+    # raise the maximum and then the minimum working set for TEST_SESSIONS, keeping both limits soft,
+    # as the Go integration tests and the Python port's NativeSessionMemory.reserve do. Elsewhere,
+    # nothing: Linux and macOS bound locking by RLIMIT_MEMLOCK.
+    def self.reserve_session_memory
+      return unless HkdfGuard::Native::Interop::Platform.current == :windows
+
+      system = HkdfGuard::Native::Interop::Windows::System.new
+      pointer = Fiddle::TYPE_VOIDP
+      size = Fiddle::TYPE_SIZE_T
+      process = system.call("kernel32", "GetCurrentProcess", [], pointer)
+      slots = Array.new(3) { Fiddle::Pointer.malloc(Fiddle::SIZEOF_SIZE_T, Fiddle::RUBY_FREE) }
+      if system.call("kernel32", "GetProcessWorkingSetSizeEx", [pointer] * 4, Fiddle::TYPE_INT, process, *slots).zero?
+        raise "GetProcessWorkingSetSizeEx failed (error #{Fiddle.win32_last_error})"
+      end
+
+      minimum, maximum = slots.first(2).map { _1[0, Fiddle::SIZEOF_SIZE_T].unpack1("J") }
+      more = (4 + (28 * TEST_SESSIONS)) * 1024
+      soft = 0x2 | 0x8 # QUOTA_LIMITS_HARDWS_MIN_DISABLE | QUOTA_LIMITS_HARDWS_MAX_DISABLE
+      set = lambda do |min, max|
+        system.call("kernel32", "SetProcessWorkingSetSizeEx", [pointer, size, size, -Fiddle::TYPE_INT],
+                    Fiddle::TYPE_INT, process, min, max, soft)
+      end
+      # The maximum first: a minimum above the maximum is refused.
+      return unless set.call(minimum, maximum + more).zero? || set.call(minimum + more, maximum + more).zero?
+
+      raise "SetProcessWorkingSetSizeEx failed (error #{Fiddle.win32_last_error})"
+    end
+
     def self.warm_up(service)
-      @warm_up ||= NativeEnvironment.within_timeout(service) do
-        HkdfGuard::Native::Interop::HkdfGuardNative.generate_and_wrap_dek(service).status
+      @warm_up ||= begin
+        reserve_session_memory
+        NativeEnvironment.within_timeout(service) do
+          HkdfGuard::Native::Interop::HkdfGuardNative.generate_and_wrap_dek(service).status
+        end
       end
     end
   end
@@ -94,7 +131,9 @@ end
 module HkdfGuardTest
   # The installed native library's hkdfguard command, and a private folder the library accepts key
   # files from: on macOS ~/.hkdfguard/ruby-tests (the per-user key file root when no policy is
-  # installed), on Linux /var/lib/hkdfguard/keys/<user>-tests (made by the provisioning script). One
+  # installed), on Linux /var/lib/hkdfguard/keys/<user>-tests (made by the provisioning script), on
+  # Windows %SystemDrive%\HkdfGuardKeys\<user>-tests (the default key file root's, made by
+  # hkdfguard-dotnet's scripts/provision-windows-test-key.ps1; a KeyRootPaths policy isn't read). One
   # subfolder per run, removed at exit.
   module NativeHost
     TOOL_TIMEOUT = 60
@@ -107,25 +146,33 @@ module HkdfGuardTest
         library = NativeEnvironment.installed_mac_library
         library && File.join(File.dirname(library), "hkdfguard")
       when :linux then File.executable?("/usr/bin/hkdfguard") ? "/usr/bin/hkdfguard" : nil
+      when :windows
+        library = HkdfGuard::Native::Interop::Windows::System.new.installed_path
+        File.join(File.dirname(library), "hkdfguard.exe").then { File.file?(_1) ? _1 : nil }
       end
     end
 
     # The folder for this run's key files, or nil (with key_directory_skip_reason) where there is none.
+    # On Windows the provisioning script makes the folder itself: only an administrator can.
     def key_directory
       return @key_directory if defined?(@key_directory)
 
       root = key_root
-      @key_directory = root && File.directory?(File.dirname(root)) ? make_run_directory(root) : nil
+      parent = HkdfGuard::Native::Interop::Platform.current == :windows ? root : root && File.dirname(root)
+      @key_directory = parent && File.directory?(parent) ? make_run_directory(root) : nil
     end
 
     def key_directory_skip_reason
-      "No folder the native library accepts key files from: on Linux, run sudo scripts/provision-linux-test-key.sh."
+      "No folder the native library accepts key files from: on Linux, run sudo scripts/provision-linux-test-key.sh; " \
+        "on Windows, hkdfguard-dotnet's scripts/provision-windows-test-key.ps1 as an administrator."
     end
 
     def key_root
       case HkdfGuard::Native::Interop::Platform.current
       when :mac_os then File.join(Dir.home, ".hkdfguard", "ruby-tests")
       when :linux then "/var/lib/hkdfguard/keys/#{Etc.getpwuid.name}-tests"
+      # Environment.UserName, as the .NET tests and the provisioning script name the folder.
+      when :windows then File.join("#{ENV.fetch('SystemDrive', 'C:')}/HkdfGuardKeys", "#{ENV.fetch('USERNAME')}-tests")
       end
     end
 
@@ -146,7 +193,8 @@ module HkdfGuardTest
       raise "generate_and_wrap_dek: #{result.status}" unless result.ok?
 
       path = new_path
-      File.open(path, File::WRONLY | File::CREAT | File::EXCL, 0o600) { |file| file.write(result.output) }
+      # Binary: on Windows a text-mode write turns each 0x0A of the wrapped key into CR LF.
+      File.open(path, File::WRONLY | File::CREAT | File::EXCL | File::BINARY, 0o600) { |file| file.write(result.output) }
       path
     end
 

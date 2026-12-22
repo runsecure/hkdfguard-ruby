@@ -126,7 +126,7 @@ class FilePerSecretCacheTest < Minitest::Test
   end
 
   def test_a_file_in_an_untrusted_location_is_refused_and_not_kept
-    skip "root owns, and so trusts, the test folder" if Process.euid.zero?
+    skip "root owns, and so trusts, the test folder" if root?
     secret("name", "value")
     c = cache(HkdfGuard::SecureFile::KeyFileTrust::ADMINISTRATORS_ONLY)
     assert_raises(HkdfGuard::UnauthorizedAccessError) { c.decrypt("name") }

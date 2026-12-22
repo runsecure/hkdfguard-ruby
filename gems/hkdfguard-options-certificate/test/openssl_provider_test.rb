@@ -27,6 +27,20 @@ class OpenSslProviderTest < Minitest::Test
     assert_includes OpenSSL::Provider.provider_names, "default"
   end
 
+  # Whether OpenSSL lists "default" as loaded depends on its configuration (an openssl.cnf that
+  # activates it, as Linux distributions' do); when it does, it isn't loaded again.
+  def test_a_default_provider_openssl_already_loaded_isnt_loaded_again
+    loaded = P.instance_variable_get(:@loaded)
+    saved = loaded.delete("default")
+    OpenSSL::Provider.stub(:provider_names, ["default"]) do
+      OpenSSL::Provider.stub(:load, ->(*) { flunk "default was loaded again" }) { P.ensure_loaded("default") }
+    end
+
+    refute loaded.key?("default")
+  ensure
+    loaded["default"] = saved if saved
+  end
+
   def test_an_openssl_without_providers_is_refused
     error = P.stub(:supported?, false) { assert_raises(HkdfGuard::PlatformNotSupportedError) { P.ensure_loaded("tpm2") } }
 

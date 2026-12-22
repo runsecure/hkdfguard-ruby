@@ -115,7 +115,10 @@ class NativeSecretSourceTest < Minitest::Test
 
   def test_the_public_constructor_uses_the_installed_library
     I::HkdfGuardNative.stub(:capabilities, C::AEAD | C::SECRETS) do
-      assert_equal 256, Source.new(SERVICE, FILES).max_decrypted_length("db-password")
+      # Paths fully qualified on this host: the public constructor checks them for its own platform.
+      files = FILES.transform_values { File.expand_path(_1) }
+
+      assert_equal 256, Source.new(SERVICE, files).max_decrypted_length("db-password")
     end
     assert_raises(NoMethodError) { Source.with_native(@native, SERVICE, FILES) }
   end
