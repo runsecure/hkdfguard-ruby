@@ -12,6 +12,10 @@ if ENV["HKDFGUARD_COVERAGE"] == "1"
     add_filter "/test/"
     # Generated from Vault's OpenAPI document; the generator's own tests cover what it writes.
     add_filter "/generated/"
+    # Each platform's thin system layer is measured only where it runs. The Windows ones are marked
+    # :nocov: (no other CI platform can run them); TrustedFile's Linux and macOS layer is left out here
+    # on Windows only, so Linux and macOS still hold it to 100%.
+    add_filter "/secure_file/unix_system.rb" if Gem.win_platform?
     minimum_coverage line: 100, branch: 100
   end
 end

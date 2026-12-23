@@ -42,9 +42,14 @@ module HkdfGuardTest
     def self.allow_others_to_write(path)
       return File.chmod(0o666, path) unless Gem.win_platform?
 
-      output = IO.popen(["icacls", path.tr("/", "\\"), "/grant", "*S-1-1-0:(W)"], err: %i[child out], &:read)
+      output = IO.popen([system32("icacls.exe"), path.tr("/", "\\"), "/grant", "*S-1-1-0:(W)"],
+                        err: %i[child out], &:read)
       raise "icacls failed: #{output}" unless Process.last_status.success?
     end
+
+    # A Windows tool by its System32 path: a PATH with Git's or MSYS2's Unix tools first (as on CI's
+    # Windows runners) finds their whoami instead, which knows no /user.
+    def self.system32(tool) = File.join(ENV.fetch("SystemRoot", "C:/Windows"), "System32", tool)
 
     # Trusts this account, which owns the folder: by its user id, and on Windows by its SID.
     def me
@@ -57,7 +62,7 @@ module HkdfGuardTest
       return [] unless Gem.win_platform?
 
       @windows_principals ||= begin
-        output = IO.popen(%w[whoami /user /fo csv /nh], &:read)
+        output = IO.popen([system32("whoami.exe"), "/user", "/fo", "csv", "/nh"], err: %i[child out], &:read)
         sid = output[/S-1-[\d-]+/] or raise "whoami /user printed no SID: #{output.inspect}"
         [sid].freeze
       end

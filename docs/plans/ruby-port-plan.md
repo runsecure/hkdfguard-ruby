@@ -416,8 +416,6 @@ Before 1.0:
 - The upstream harness change above, then a Ruby consumer driver in `hkdfguard-interop-tests`.
 - Push the branch and let CI run: the workflows' first run on GitHub. The Windows system layers have
   run on a Windows machine, not yet on the CI runner.
-- Decide how `hkdfguard-securefile` meets 100% coverage on Windows, where `UnixSystem` can't run
-  (92% lines there today).
 - The one-time release setup in the README (environments, trusted publishers, tag ruleset), then a
   0.9.4 pre-release to try the release workflow end to end.
 - Run the real-store tests once against each cloud.

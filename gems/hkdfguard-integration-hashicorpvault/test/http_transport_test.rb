@@ -233,6 +233,27 @@ class HttpTransportTest < Minitest::Test
     assert_equal "Vault request GET /v1/trickle timed out after 2.5s.", error.message
   end
 
+  # The watchdog fires, but its cut doesn't stop the read (the deadline passing between the reader's
+  # last check and the watchdog's stop): the body is read whole, and still discarded as a timeout. That
+  # window is too narrow to hit by timing, so here the clock tells the watchdog's thread the deadline
+  # has passed and the reading thread it hasn't, and the cut does nothing.
+  def test_an_answer_finished_after_the_watchdog_fired_is_discarded
+    fake = vault.json("GET", "/v1/late", { "data" => { "value" => "s3cret" } })
+    reader = Thread.current
+    clock = -> { Thread.current == reader ? 0.0 : 1_000.0 }
+    limited = V::HttpTransport.const_get(:LimitedHttp, false)
+    limited.alias_method(:real_cut!, :cut!)
+    limited.define_method(:cut!) { nil }
+
+    error = assert_raises(V::VaultTimeoutError) do
+      transport(fake, clock: clock).request("GET", "late", timeout: 5, read_limit: 1000)
+    end
+    assert_match(%r{\AVault request GET /v1/late timed out after }, error.message)
+  ensure
+    limited&.alias_method(:cut!, :real_cut!)
+    limited&.remove_method(:real_cut!)
+  end
+
   def test_a_spent_deadline_sends_nothing
     fake = vault
     clock = VaultTest::Clock.new
