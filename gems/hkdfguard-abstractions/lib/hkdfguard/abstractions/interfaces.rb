@@ -10,8 +10,10 @@ module HkdfGuard
     # Plaintext arguments follow HkdfGuard::Plaintext: a String or SecretBuffer, wiped by the call.
 
     # One AEAD key (.NET ICryptoProvider): turns plaintext into the value form and back. #close
-    # releases the key; closing twice is harmless.
+    # releases the key; closing twice is harmless. Marshal refuses one (Unmarshallable).
     module CryptoProvider
+      include Unmarshallable
+
       # The AeadAlgorithm this key is used with.
       def algorithm = raise(NotImplementedError, "#{self.class} must define algorithm")
 

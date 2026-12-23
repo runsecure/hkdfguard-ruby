@@ -136,8 +136,11 @@ value, the other caches, and what can go wrong.
 `File.AllowUnprotectedPrivateKey` (`allow_unprotected_private_key: true`) accepts a key file without
 a password. It is for development only. Without it, a PKCS#12 file holding a private key is refused
 unless it has a MAC and its key is encrypted - OpenSSL would otherwise open a file whose key sits in
-the clear with any password - and a PEM key file is refused unless every key in it is an
-`ENCRYPTED PRIVATE KEY` block. Either way, the key must be the certificate's.
+the clear with any password. That check reads the file before OpenSSL does, so it gives the same
+answer on every OpenSSL version. A PKCS#12 file of certificates alone needs no MAC. A PEM key file is
+refused unless it holds exactly one `ENCRYPTED PRIVATE KEY` block and no other private key; only that
+block is given to OpenSSL. Either way, the key must be the certificate's private key: a public key in
+the key file is refused with `HkdfGuard::CryptographicError`.
 
 The loader reads the certificate and key files through `HkdfGuard::SecureFile::TrustedFile`: each is
 refused with `HkdfGuard::UnauthorizedAccessError` unless only the operating system's administrators

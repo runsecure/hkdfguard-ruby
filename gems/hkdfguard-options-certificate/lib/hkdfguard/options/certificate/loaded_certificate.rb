@@ -5,7 +5,10 @@ module HkdfGuard
     module Certificate
       # A certificate as CertificateOptionsLoader gives it: the certificate, its private key (an
       # OpenSSL::PKey, or nil when none was required) and the chain that came with it, issuer first.
+      # Marshal refuses it, as a dump would write the key out in the clear (Unmarshallable).
       class LoadedCertificate
+        include Unmarshallable
+
         attr_reader :certificate, :private_key, :chain
 
         def initialize(certificate, private_key = nil, chain = [])

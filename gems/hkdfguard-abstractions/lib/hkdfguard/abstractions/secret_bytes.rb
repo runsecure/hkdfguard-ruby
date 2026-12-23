@@ -43,8 +43,10 @@ module HkdfGuard
   # A buffer has one owner: dup and clone raise, since a copy would share the memory and free it
   # under the original. #read, #write, #truncate, #wipe and #close hold a per-buffer lock, so a close
   # on one thread never frees the memory another is reading or writing. #pointer, for a native call,
-  # is the caller's to serialise.
+  # is the caller's to serialise. Marshal refuses it (Unmarshallable).
   class SecretBuffer
+    include Unmarshallable
+
     # The bytes in use, and the bytes allocated: a native call writes into the whole capacity, and
     # #truncate then shrinks the buffer to what it wrote.
     attr_reader :bytesize, :capacity

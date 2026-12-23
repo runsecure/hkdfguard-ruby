@@ -71,6 +71,9 @@ module HkdfGuard
       # them, after a warning through logger (Diagnostics::Log, event 100) or, with no logger,
       # Kernel#warn.
       #
+      # One option under two spellings ("Path" and "path") is refused the same way: with strict it
+      # raises ArgumentError; without it, the first spelling counts, after a warning (event 101).
+      #
       # The options may also be given as bare pairs, from_h(service_name: "svc"), which Ruby passes
       # as keywords; only a key named strict or logger can't be one of them.
       def self.from_h(hash = nil, strict: false, logger: nil, **pairs)
@@ -78,25 +81,34 @@ module HkdfGuard
         raise ArgumentError, "HkdfGuard options must be read from a Hash." unless hash.is_a?(Hash)
         raise ArgumentError, "Pass the HkdfGuard options as one Hash." if !pairs.empty? && !hash.equal?(pairs)
 
-        unknown = []
+        ignored = Ignored.new([], [])
         options = new.tap do |result|
-          each_known(hash, ATTRIBUTES, unknown, "") do |attribute, name, value|
-            result.public_send(:"#{attribute}=", convert(attribute, name, value, unknown))
+          each_known(hash, ATTRIBUTES, ignored, "") do |attribute, name, value|
+            result.public_send(:"#{attribute}=", convert(attribute, name, value, ignored))
           end
         end
-        report_unknown(unknown, strict, logger)
+        report_unknown(ignored.unknown, strict, logger)
+        report_repeated(ignored.repeated, strict, logger)
         options
       end
 
-      # Yields each key of hash attributes knows; adds the others, prefixed, to unknown.
-      def self.each_known(hash, attributes, unknown, prefix)
+      # The keys from_h ignores, by their configuration paths: those it doesn't know, and a second
+      # spelling of one it was already given ("path (after Path)").
+      Ignored = Struct.new(:unknown, :repeated)
+      private_constant :Ignored
+
+      # Yields each key of hash attributes knows, the first time; adds the others, prefixed, to ignored.
+      def self.each_known(hash, attributes, ignored, prefix)
         lookup = attributes.flat_map do |name, attribute|
           [[name.downcase, attribute], [attribute.to_s, attribute]]
         end.to_h
+        seen = {}
         hash.each do |key, value|
           attribute = lookup[key.to_s.downcase]
-          next unknown << "#{prefix}#{key}" unless attribute
+          next ignored.unknown << "#{prefix}#{key}" unless attribute
+          next ignored.repeated << "#{prefix}#{key} (after #{prefix}#{seen[attribute]})" if seen.key?(attribute)
 
+          seen[attribute] = key
           yield attribute, attributes.key(attribute), value
         end
       end
@@ -117,11 +129,27 @@ module HkdfGuard
       end
       private_class_method :report_unknown
 
-      def self.convert(attribute, name, value, unknown)
+      def self.report_repeated(repeated, strict, logger)
+        return if repeated.empty?
+
+        names = repeated.join(", ")
+        if strict
+          raise ArgumentError, "HkdfGuard option#{'s' if repeated.size > 1} given twice, under two spellings: " \
+                               "#{names}. Give each option once."
+        end
+        return Diagnostics::Log.repeated_options_ignored(logger, names) if logger
+
+        Kernel.warn("HkdfGuard: ignoring #{repeated.size > 1 ? 'options' : 'an option'} given a second time under " \
+                    "another spelling: #{names}; the first spelling's settings apply. HkdfGuardOptions.from_h(hash, " \
+                    "strict: true) refuses them.")
+      end
+      private_class_method :report_repeated
+
+      def self.convert(attribute, name, value, ignored)
         case attribute
         when :ephemeral_key_rotation_hours, :ephemeral_key_retention_hours then integer(name, value, nullable: true)
         when :disable_ephemeral_key_rotation then boolean(name, value)
-        when :key_files then key_files(name, value, unknown)
+        when :key_files then key_files(name, value, ignored)
         when :ephemeral_keys then list(name, value).map { |entry| integer(name, entry) }
         else value&.to_s
         end
@@ -129,16 +157,16 @@ module HkdfGuard
       private_class_method :convert
 
       # Each entry's unknown keys are named by its index: "KeyFiles:1:Pth".
-      def self.key_files(name, value, unknown)
-        list(name, value).each_with_index.map { |entry, i| key_file(entry, "#{name}:#{i}:", unknown) }
+      def self.key_files(name, value, ignored)
+        list(name, value).each_with_index.map { |entry, i| key_file(entry, "#{name}:#{i}:", ignored) }
       end
       private_class_method :key_files
 
-      def self.key_file(entry, prefix, unknown)
+      def self.key_file(entry, prefix, ignored)
         raise ArgumentError, "Each of KeyFiles must be a Hash." unless entry.is_a?(Hash)
 
         KeyFileOptions.new.tap do |key_file|
-          each_known(entry, KEY_FILE_ATTRIBUTES, unknown, prefix) do |attribute, name, value|
+          each_known(entry, KEY_FILE_ATTRIBUTES, ignored, prefix) do |attribute, name, value|
             key_file[attribute] = attribute == :version ? integer("KeyFiles:#{name}", value) : value&.to_s
           end
         end

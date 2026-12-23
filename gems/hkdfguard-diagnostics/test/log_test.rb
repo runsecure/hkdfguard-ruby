@@ -37,8 +37,13 @@ class LogTest < Minitest::Test
   def test_ruby_only_events_start_at_one_hundred
     logger = HkdfGuardTest::RecordingLogger.new
     Log.unknown_options_ignored(logger, "EphemeralKeyStorag, KeyFiles:0:Pth")
+    Log.repeated_options_ignored(logger, "path (after Path)")
 
-    assert_equal [100], logger.event_ids
+    assert_equal [100, 101], logger.event_ids
+    assert_equal Logger::WARN, logger.entries[1].severity
+    assert_equal :repeated_options_ignored, logger.entries[1].message.event_name
+    assert_equal "Ignored HkdfGuard options given a second time under another spelling: path (after Path); the " \
+                 "first spelling's settings apply.", logger.entries[1].message
     assert_equal Logger::WARN, logger.entries[0].severity
     assert_equal :unknown_options_ignored, logger.entries[0].message.event_name
     assert_equal "Ignored unknown HkdfGuard options EphemeralKeyStorag, KeyFiles:0:Pth; their settings keep their " \

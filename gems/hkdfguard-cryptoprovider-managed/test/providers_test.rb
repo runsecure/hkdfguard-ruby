@@ -22,6 +22,16 @@ class InMemoryCryptoProviderTest < Minitest::Test
     end
   end
 
+  def test_a_key_refuses_marshal
+    provider = M::InMemoryCryptoProvider.create(AES)
+
+    error = assert_raises(TypeError) { Marshal.dump(provider) }
+    assert_equal "HkdfGuard::CryptoProvider::Managed::InMemoryCryptoProvider holds secret material and can't be " \
+                 "marshalled.", error.message
+  ensure
+    provider&.close
+  end
+
   def test_two_keys_never_read_each_other
     one = M::InMemoryCryptoProvider.create(AES)
     two = M::InMemoryCryptoProvider.create(AES)

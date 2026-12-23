@@ -584,7 +584,7 @@ CLI raises a raw `FloatDomainError`.
 untrusted secret file each produce a log line and span status without the secret's name; a mixed-case
 `PKCS11:` URI with a `pin-value` produces a message without it.
 
-**Status (2026-12-22): done, not yet committed.** As built:
+**Status (2026-12-22): done, committed in `8dad04a`.** As built:
 - **`LoggedNames.raise_withheld(error, name)`.** It raises `error` unchanged when its message doesn't name
   the secret or sensitive logging is on. Otherwise it raises a fresh copy of the same class: the message
   withheld, the instance variables copied (String ones withheld too, such as a `FileNotFoundError`'s
@@ -641,7 +641,7 @@ cap). Also the comment at `http_transport.rb:231-232`, which says `https_proxy` 
 **Done when:** a stalled head, an unterminated chunk-size line and a slow CONNECT reply each end within
 the deadline with bounded memory, in both readers.
 
-**Status (2026-12-23): done, not yet committed.** As built:
+**Status (2026-12-23): done, committed in `4bee668`.** As built:
 - **`HkdfGuard::Cache::LimitedHttp`** (new, `hkdfguard-cache/lib/hkdfguard/cache/limited_http.rb`): the
   Vault transport's `LimitedHttp`, `HeadLimit` and `Watchdog`, moved down. Both clients use it; the
   Vault transport refers to it.
@@ -699,7 +699,7 @@ passes no passphrase to `OpenSSL::PKey.read`, so an encrypted client key may pro
 **Done when:** `Location: https:evil.example` raises `HttpRequestError`; `kv_v2_read("/")` and `"a//b"`
 raise before sending; a negative per-request TTL raises.
 
-**Status (2026-12-23): done, not yet committed.** As built:
+**Status (2026-12-23): done, committed in `10ed1a5`.** As built:
 - **L32.** `VaultHttp.redirect_location` returns nil for a location with no host, after resolving a
   relative one. So `https:evil.example`, `http:evil.example` and `https:/v1/to` all fail as "could not
   read the redirect location", where the old code raised `NoMethodError`. The check sits in
@@ -747,6 +747,56 @@ private key in the clear), L37 (strict `from_h` accepts one option under two spe
 **Done when:** each crafted PEM raises `CryptographicError` with a password configured; a public-key
 PEM raises `CryptographicError`; `Marshal.dump` of a `LoadedCertificate` raises; two spellings of one
 option raise under strict; `loader_test.rb` passes on OpenSSL 3.0.13.
+
+**Status (2026-12-23): done, not yet committed.** As built:
+- **PEM marker.** With a password configured, `pem_key` gives OpenSSL only the decoded body of the
+  `ENCRYPTED PRIVATE KEY` block, never the file. `encrypted_der` requires "PRIVATE KEY" to appear in the
+  file exactly twice, in that block's BEGIN and END lines. Any other key label is refused, however
+  OpenSSL would read it, and so is a second encrypted block. The search uses `byteindex`, not a Regexp:
+  `scan` left a frozen copy sharing the key file's buffer, which outlived the wipe. The block itself is
+  ciphertext. Text outside the block, such as `openssl pkcs12`'s "Bag Attributes" preamble, is still
+  accepted. The three crafted files from the finding (a trailing space on the label, a UTF-8 BOM, raw
+  DER before a decoy) now raise `CryptographicError`. The first two fail as "holds no ENCRYPTED PRIVATE
+  KEY", and the third as a wrong password, since only the decoy reaches OpenSSL. Without a password the
+  file is read whole, as before, with an empty passphrase.
+- **L35.** `with_key` checks through `matches?`, which turns OpenSSL's `ArgumentError` ("private key is
+  needed") into `CryptographicError` "The key … is a public key: the certificate's private key is
+  needed." It rescues rather than calling `private?`, because a generic `OpenSSL::PKey::PKey` (Ed25519,
+  or a provider's key) has no `private?`.
+- **L36 and decision 9.** The new `HkdfGuard::Unmarshallable` (in abstractions) defines `marshal_dump`
+  to raise `TypeError` "… holds secret material and can't be marshalled." It is included by
+  `SecretBuffer`, by the `Abstractions::CryptoProvider` interface (so by `InMemoryCryptoProvider`,
+  `NativeCryptoProvider` and any other provider), and by `LoadedCertificate`. `Plaintext` is a module
+  with no instances, so there is nothing of it to marshal. Before this, the buffer and the providers
+  already failed `Marshal`, but only because they hold a `Mutex`. `LoadedCertificate` dumped its key. A
+  crafted `Marshal.load` payload is out of scope: Ruby sets the instance variables of a plain object
+  without calling `marshal_load`, and loading untrusted Marshal data is unsafe anyway.
+- **L37.** `each_known` records the attributes each Hash has set. It puts a second spelling in
+  `ignored.repeated` as "ephemeral_key_storage (after EphemeralKeyStorage)" and
+  "KeyFiles:0:path (after KeyFiles:0:Path)", and doesn't apply it. With `strict`, `report_repeated`
+  raises `ArgumentError` "HkdfGuard option(s) given twice, under two spellings: …. Give each option
+  once." Without it, the first spelling counts, after a warning: through the logger as the new
+  `Diagnostics::Log` event 101 (`repeated_options_ignored`), else `Kernel#warn`. The old behaviour was
+  that the last spelling won. One existing test passed `service_name:` and `SERVICENAME:` together and
+  expected the second; it now passes one spelling.
+- **The failing test.** `from_pkcs12` runs `Pkcs12Protection.problem` on the bytes before
+  `OpenSSL::PKCS12.new`, so a file without a MAC is refused with "has no MAC" on any OpenSSL. For a test
+  that doesn't depend on the version, a new test stubs `PKCS12.new` to raise "mac verify failure", as
+  3.0 does. It is the second option from the plan, refined: `Pkcs12Protection` now tells, from the
+  ASN.1, whether a file without a MAC can hold a key. It can't hold one when every ContentInfo is in
+  the clear and every bag, nested ones included, is a certBag or crlBag. Such a file, certificates
+  alone, is accepted. Encrypted contents, a shrouded key bag, or a bag of a type it doesn't know all
+  count as a possible key. A structure the check can't read gets `UNCHECKABLE`, and is refused only if
+  OpenSSL then finds a key in it, as before.
+- Tests: the PKCS#12 and PEM protection tests moved from `loader_test.rb` (over RuboCop's 400 lines) to
+  the new `key_protection_test.rb`. The shared helpers moved to `test/loader_files.rb`
+  (`CertificateTest::LoaderFiles`). Marshal tests are in `secret_bytes_test.rb`, `interfaces_test.rb`,
+  `providers_test.rb` and `key_protection_test.rb`; the two-spellings tests are in
+  `hkdfguard_options_test.rb` and `log_test.rb`.
+- Docs: the README's differences from .NET, the certificate how-to and the Rails how-to.
+- Checks: each new test fails on the old code. Every gem is at 100% line and branch coverage, the full
+  `rake test` passes, and RuboCop is clean. Not yet run on OpenSSL 3.0.13 itself; the stub stands in
+  for its refusal.
 
 ---
 

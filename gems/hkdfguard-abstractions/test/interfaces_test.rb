@@ -20,6 +20,14 @@ class InterfacesTest < Minitest::Test
                                 [:write_json_secrets, "f"], [:close]]
   }.freeze
 
+  # L36 and decision 9: every crypto provider holds a key, whatever else it holds.
+  def test_a_crypto_provider_refuses_marshal
+    provider = Class.new { include A::CryptoProvider }.new
+
+    error = assert_raises(TypeError) { Marshal.dump(provider) }
+    assert_match(/holds secret material and can't be marshalled\.\z/, error.message)
+  end
+
   def test_methods_without_a_default_must_be_defined
     REQUIRED.each do |mod, calls|
       object = Class.new { include mod }.new

@@ -1,39 +1,15 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require_relative "loader_files"
 
 class CertificateOptionsLoaderTest < Minitest::Test
   include CertificateTest
   include HkdfGuardTest::TrustedFolder
+  include LoaderFiles
 
   NOW = Time.utc(2026, 6, 1, 12)
   DAY = 86_400
-
-  # On this host's platform by default: the files the tests write carry its paths.
-  def loader(passwords: nil, platform: C.platform, store: nil, clock: -> { Time.now }, **)
-    C::CertificateOptionsLoader.new(passwords: passwords, clock: clock, file_trust: me, platform: platform,
-                                    store_reader: store, **)
-  end
-
-  def server = Certificates.server
-
-  def pfx(password: "s3cret", issued: server, chain: [Certificates.ca.certificate])
-    write("server.p12", Certificates.key_store(issued, password, chain))
-  end
-
-  def pfx_options(path, **file)
-    C::CertificateOptions.new(file: C::CertificateFileOptions.new(path: path, password_secret_name: "pfx", **file))
-  end
-
-  def pem_options(key, password_secret_name: "pem", require_private_key: true, **)
-    C::CertificateOptions.new(
-      require_private_key: require_private_key, **,
-      file: C::CertificateFileOptions.new(path: write("server.pem", server.pem + Certificates.ca.pem), format: "Pem",
-                                          key_path: key && write("server.key", key),
-                                          password_secret_name: password_secret_name,
-                                          allow_unprotected_private_key: password_secret_name.nil?)
-    )
-  end
 
   # A store reader serving certificates, recording what it was asked for.
   def store_of(*certificates)
@@ -204,31 +180,6 @@ class CertificateOptionsLoaderTest < Minitest::Test
     assert_equal "The PKCS#12 file '#{path}' holds a private key that is none of its certificates' key.", error.message
   end
 
-  def test_a_pfx_without_a_mac_is_refused_whatever_password_is_named
-    pfx = HandBuiltPfx
-    path = write("plain.p12", pfx.der([pfx.key_bag(server.key), pfx.certificate_bag(server.certificate)]))
-
-    error = assert_raises(HkdfGuard::CryptographicError) do
-      loader(passwords: Passwords.new("pfx" => "anything")).load(pfx_options(path))
-    end
-    assert_equal "The PKCS#12 file '#{path}' has no MAC, so its password protects nothing. Export it again with a " \
-                 "password, or set File.AllowUnprotectedPrivateKey to accept it, for development only.", error.message
-    loaded = loader.load(pfx_options(path, password_secret_name: nil, allow_unprotected_private_key: true))
-
-    assert loaded.certificate.check_private_key(loaded.private_key)
-  end
-
-  def test_a_pfx_with_its_key_in_the_clear_is_refused_even_with_a_mac
-    pfx = HandBuiltPfx
-    path = write("clear.p12", pfx.der([pfx.key_bag(server.key), pfx.certificate_bag(server.certificate)], mac: true))
-    store = Struct.new(:certificate, :key, :ca_certs).new(server.certificate, server.key, nil)
-
-    error = assert_raises(HkdfGuard::CryptographicError) do
-      OpenSSL::PKCS12.stub(:new, store) { loader(passwords: Passwords.new("pfx" => "pw")).load(pfx_options(path)) }
-    end
-    assert_match(/\AThe PKCS#12 file '.*clear.p12' holds its private key unencrypted\. Export it again/, error.message)
-  end
-
   def test_a_pfx_needs_its_password_even_for_the_certificate_alone
     options = pfx_options(pfx)
     options.require_private_key = false
@@ -301,24 +252,6 @@ class CertificateOptionsLoaderTest < Minitest::Test
     end
     assert_match(/\AThe key file '.*server.key' can't be read: its password is wrong, or it holds no private key/,
                  error.message)
-  end
-
-  def test_a_plain_key_is_refused_when_a_password_is_named
-    error = assert_raises(HkdfGuard::CryptographicError) do
-      loader(passwords: Passwords.new("pem" => "pem-pass")).load(pem_options(server.key_pem))
-    end
-    assert_match(/holds no ENCRYPTED PRIVATE KEY, but File.PasswordSecretName names a password for one/, error.message)
-  end
-
-  def test_a_plain_key_beside_the_encrypted_label_in_text_is_refused
-    encrypted = server.key.private_to_pem("aes-256-cbc", "pem-pass")
-    ["Comment: -----BEGIN ENCRYPTED PRIVATE KEY-----\n#{server.key_pem}", "#{encrypted}#{server.key_pem}",
-     "#{server.key.private_to_pem}#{encrypted}"].each do |key|
-      error = assert_raises(HkdfGuard::CryptographicError) do
-        loader(passwords: Passwords.new("pem" => "pem-pass")).load(pem_options(key))
-      end
-      assert_match(/holds no ENCRYPTED PRIVATE KEY/, error.message)
-    end
   end
 
   def test_a_pem_certificate_with_a_plain_key_is_opened_when_allowed

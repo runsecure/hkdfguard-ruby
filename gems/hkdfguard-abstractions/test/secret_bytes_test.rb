@@ -73,6 +73,16 @@ class SecretBufferTest < Minitest::Test
     buffer&.close
   end
 
+  # L36 and decision 9: Marshal would write the bytes out wherever the dump goes.
+  def test_a_buffer_refuses_marshal
+    buffer = HkdfGuard::SecretBuffer.from(+"secret")
+
+    error = assert_raises(TypeError) { Marshal.dump(buffer) }
+    assert_equal "HkdfGuard::SecretBuffer holds secret material and can't be marshalled.", error.message
+  ensure
+    buffer&.close
+  end
+
   # L1 (second review): Ruby copies the instance variables and the finalizer before initialize_copy
   # runs, so a refused copy that kept them freed the original's memory when it was collected.
   def test_a_refused_copy_leaves_the_original_its_memory

@@ -103,8 +103,10 @@ Validating the settings in the master too (`from_h(..., strict: true).validate!`
 still fails a bad deployment at boot.
 
 `strict: true` refuses a key `from_h` doesn't know, such as a misspelled `EphemeralKeyStorag`, which
-would otherwise leave that setting at its default. Without it, `from_h` ignores such keys, as .NET's
-binder does, after a warning (through `logger:`, or to standard error).
+would otherwise leave that setting at its default. It also refuses one option given under two
+spellings, such as `EphemeralKeyStorage` and `ephemeral_key_storage` (from a YAML file merged with
+`ENV`, say). Without it, `from_h` ignores such keys, as .NET's binder does, after a warning (through
+`logger:` as events 100 and 101, or to standard error); of two spellings, the first counts.
 
 ## Development
 

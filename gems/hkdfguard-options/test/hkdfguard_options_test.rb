@@ -133,7 +133,7 @@ class HkdfGuardOptionsTest < Minitest::Test
   end
 
   def test_from_h_reads_snake_case_symbols_and_any_case
-    options = O::HkdfGuardOptions.from_h(service_name: "svc", SERVICENAME: "svc2", disable_ephemeral_key_rotation: true,
+    options = O::HkdfGuardOptions.from_h(SERVICENAME: "svc2", disable_ephemeral_key_rotation: true,
                                          key_files: [{ version: 4, path: "/k" }], ephemeral_keys: nil,
                                          ephemeral_key_rotation_hours: "")
 
@@ -207,5 +207,52 @@ class HkdfGuardOptionsTest < Minitest::Test
     assert_output(nil, "") { O::HkdfGuardOptions.from_h(MISSPELLED, logger: logger) }
     assert_equal "WARN 100 Ignored unknown HkdfGuard options EphemeralKeyStorag, KeyFiles:1:Pth; their settings keep " \
                  "their defaults.\n", log.string
+  end
+
+  # One option under two spellings: strict mode exists so a setting never silently falls to the
+  # weaker value, whichever spelling a reader would take as the one that counts.
+  TWICE = { "EphemeralKeyStorage" => "Native", "ephemeral_key_storage" => "Managed",
+            "KeyFiles" => [{ "Version" => 1, "Path" => "/k/v1.key", "path" => "/elsewhere/v1.key" }] }.freeze
+
+  def test_strict_refuses_an_option_given_under_two_spellings
+    error = assert_raises(ArgumentError) { O::HkdfGuardOptions.from_h(TWICE, strict: true) }
+
+    assert_equal "HkdfGuard options given twice, under two spellings: ephemeral_key_storage (after " \
+                 "EphemeralKeyStorage), KeyFiles:0:path (after KeyFiles:0:Path). Give each option once.", error.message
+    error = assert_raises(ArgumentError) do
+      O::HkdfGuardOptions.from_h({ ServiceName: "a", service_name: "b" }, strict: true)
+    end
+
+    assert_equal "HkdfGuard option given twice, under two spellings: service_name (after ServiceName). Give each " \
+                 "option once.", error.message
+  end
+
+  def test_without_strict_the_first_spelling_counts_after_a_warning
+    options = nil
+    assert_output(nil, "HkdfGuard: ignoring options given a second time under another spelling: " \
+                       "ephemeral_key_storage (after EphemeralKeyStorage), KeyFiles:0:path (after " \
+                       "KeyFiles:0:Path); the first spelling's settings apply. HkdfGuardOptions.from_h(hash, " \
+                       "strict: true) refuses them.\n") do
+      options = O::HkdfGuardOptions.from_h(TWICE)
+    end
+
+    assert_equal "Native", options.ephemeral_key_storage
+    assert_equal "/k/v1.key", options.key_files.first.path
+    warning = /\AHkdfGuard: ignoring an option given a second time .*: KeyFiles:0:Path \(after KeyFiles:0:path\);/
+    assert_output(nil, warning) do
+      O::HkdfGuardOptions.from_h(KeyFiles: [{ path: "/a", Path: "/b" }])
+    end
+  end
+
+  def test_without_strict_a_logger_gets_the_second_spelling_warning
+    log = StringIO.new
+    logger = Logger.new(log)
+    logger.formatter = ->(severity, _, _, message) { "#{severity} #{message.event_id} #{message}\n" }
+
+    assert_output(nil, "") { O::HkdfGuardOptions.from_h(TWICE.merge("Algoritm" => "x"), logger: logger) }
+    assert_equal "WARN 100 Ignored unknown HkdfGuard options Algoritm; their settings keep their defaults.\n" \
+                 "WARN 101 Ignored HkdfGuard options given a second time under another spelling: " \
+                 "ephemeral_key_storage (after EphemeralKeyStorage), KeyFiles:0:path (after KeyFiles:0:Path); the " \
+                 "first spelling's settings apply.\n", log.string
   end
 end

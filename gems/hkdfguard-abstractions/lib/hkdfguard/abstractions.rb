@@ -3,6 +3,7 @@
 require "hkdfguard/diagnostics"
 require_relative "abstractions/errors"
 require_relative "abstractions/text"
+require_relative "abstractions/unmarshallable"
 require_relative "abstractions/secret_bytes"
 require_relative "abstractions/plaintext"
 require_relative "abstractions/aead_algorithm"

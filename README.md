@@ -208,15 +208,19 @@ By design, besides the above:
 - A store's `Subject` matches ignoring the case of ASCII letters only, where .NET ignores case for
   every letter: `CN=apı.example.com` (dotless ı) doesn't match `CN=api.example.com` here.
 - A PKCS#12 file holding a private key must have a MAC and keep the key encrypted, and the key must be
-  its certificate's, unless `File.AllowUnprotectedPrivateKey` is set.
+  its certificate's, unless `File.AllowUnprotectedPrivateKey` is set. A PEM key file opened with a
+  password must hold exactly one `ENCRYPTED PRIVATE KEY` block and no other private key.
 - The Vault client follows a redirect only to its address's own scheme, host and port, or to an origin
   in `redirect_hosts`; .NET follows one to any host. Its switches must be `true` or `false`, and
   `request_timeout` also bounds reading the response's headers, which are capped at 64 KiB.
-- `HkdfGuardOptions.from_h(hash, strict: true)` refuses keys it doesn't know. Without `strict`, it
-  ignores them as .NET's binder does, but warns (through `logger:`, or to standard error).
+- `HkdfGuardOptions.from_h(hash, strict: true)` refuses keys it doesn't know, and one option given under
+  two spellings (`Path` and `path`). Without `strict`, it ignores them, keeping the first spelling, but
+  warns (through `logger:`, or to standard error). .NET's binder ignores unknown keys silently.
 - A key ring, or a managed key, built before a `fork` refuses to encrypt in the child
   (`InvalidOperationError`); decryption still works. Build them after forking.
 - A `SecretBuffer` can't be `dup`ed or `clone`d, and its reads, writes and `close` are serialised.
+- `Marshal.dump` refuses a `SecretBuffer`, a crypto provider and a `LoadedCertificate` (`TypeError`),
+  since the dump would hold the secret in the clear.
 
 The full list, phase by phase, is in the [plan](docs/plans/ruby-port-plan.md#7-progress).
 

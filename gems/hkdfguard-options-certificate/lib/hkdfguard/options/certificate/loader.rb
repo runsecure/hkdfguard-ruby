@@ -13,7 +13,8 @@ module HkdfGuard
         # Far more than any certificate chain or key file holds; a wrong path can't make a read run on.
         MAX_FILE_BYTES = 1024 * 1024
         CERTIFICATE_PEM = /-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----/m
-        PRIVATE_KEY_LABEL = /^-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----\r?$/
+        ENCRYPTED_BEGIN = "-----BEGIN ENCRYPTED PRIVATE KEY-----"
+        ENCRYPTED_END = "-----END ENCRYPTED PRIVATE KEY-----"
         STORES = { windows: "Windows certificate store", macos: "macOS keychain" }.freeze
 
         # passwords: a protected cache (an Abstractions::ProtectedReadOnlyCache) holding the secret
@@ -112,12 +113,17 @@ module HkdfGuard
           with_key(certificate, key, chain, "in '#{file.key_path}'")
         end
 
+        # The protection check reads the bytes before OpenSSL does, so its answer doesn't depend on the
+        # OpenSSL version (3.0 refuses a file without a MAC given a password, 3.5 opens it). Only a
+        # structure the check can't read waits for OpenSSL, and is refused if OpenSSL finds a key in it.
         def from_pkcs12(file, password)
           path = file.path
           read(path) do |contents|
             contents.with_bytes do |der|
+              problem = Pkcs12Protection.problem(der) unless file.allow_unprotected_private_key
+              refuse_unprotected(problem, path) if problem && problem != Pkcs12Protection::UNCHECKABLE
               store = OpenSSL::PKCS12.new(der, password || "")
-              check_protected(der, path) if store.key && !file.allow_unprotected_private_key
+              refuse_unprotected(problem, path) if problem && store.key
               loaded_pkcs12(store, path)
             end
           end
@@ -127,10 +133,7 @@ module HkdfGuard
 
         # A key store's key must have a MAC over it and be encrypted, as configuration naming a password
         # for it says it is; only File.AllowUnprotectedPrivateKey accepts one that isn't.
-        def check_protected(der, path)
-          problem = Pkcs12Protection.problem(der)
-          return if problem.nil?
-
+        def refuse_unprotected(problem, path)
           raise CryptographicError, "The PKCS#12 file '#{path}' #{problem}. Export it again with a password, or set " \
                                     "File.AllowUnprotectedPrivateKey to accept it, for development only."
         end
@@ -164,24 +167,45 @@ module HkdfGuard
         end
 
         # The key a PEM key file holds: encrypted when there is a password to open it with, as .NET's
-        # CreateFromEncryptedPem insists, and never prompted for.
+        # CreateFromEncryptedPem insists, and never prompted for. With a password, OpenSSL is given the
+        # one encrypted block alone, never the file: its reader tries DER first and skips blocks it
+        # can't open, so the whole file could load a plain key beside an encrypted decoy.
         def pem_key(pem, path, password)
-          if password && !encrypted_pem?(pem)
+          return OpenSSL::PKey.read(pem, "") unless password
+
+          der = encrypted_der(pem)
+          if der.nil?
             raise CryptographicError, "The key file '#{path}' holds no ENCRYPTED PRIVATE KEY, but " \
                                       "File.PasswordSecretName names a password for one."
           end
 
-          OpenSSL::PKey.read(pem, password || "")
+          OpenSSL::PKey.read(der, password)
         rescue OpenSSL::PKey::PKeyError => e
           reason = password ? "its password is wrong, or it holds no private key" : "it holds no private key"
           raise CryptographicError, "The key file '#{path}' can't be read: #{reason} (#{e.message})."
         end
 
-        # Whether every private key pem holds is in an ENCRYPTED PRIVATE KEY block, judged by the blocks'
-        # labels, not by the text appearing anywhere (in a header or another block's comment).
-        def encrypted_pem?(pem)
-          labels = pem.scan(PRIVATE_KEY_LABEL).flatten
-          !labels.empty? && labels.all?("ENCRYPTED PRIVATE KEY")
+        # The DER of the one ENCRYPTED PRIVATE KEY block in pem; nil unless "PRIVATE KEY" appears in pem
+        # only in that block's BEGIN and END lines, so no other key (whatever OpenSSL would make of its
+        # label) is beside it. Reads with byteindex, not a Regexp: a match would share pem's buffer, which
+        # then outlives the wipe. The block's text is ciphertext, so its copy needn't be wiped.
+        def encrypted_der(pem)
+          first = pem.byteindex(ENCRYPTED_BEGIN)
+          last = first && pem.byteindex(ENCRYPTED_END, first)
+          return nil unless last && occurrences(pem, "PRIVATE KEY") == 2
+
+          body = first + ENCRYPTED_BEGIN.bytesize
+          pem.byteslice(body, last - body).unpack1("m")
+        end
+
+        def occurrences(text, part)
+          count = 0
+          at = text.byteindex(part)
+          while at
+            count += 1
+            at = text.byteindex(part, at + part.bytesize)
+          end
+          count
         end
 
         def from_provider(linux, require_private_key)
@@ -225,11 +249,16 @@ module HkdfGuard
         end
 
         def with_key(certificate, key, chain, where)
-          unless certificate.check_private_key(key)
-            raise CryptographicError, "The key #{where} isn't the certificate's."
-          end
+          raise CryptographicError, "The key #{where} isn't the certificate's." unless matches?(certificate, key, where)
 
           LoadedCertificate.new(certificate, key, chain)
+        end
+
+        # OpenSSL raises ArgumentError for a public key, of any type (a generic PKey has no private?).
+        def matches?(certificate, key, where)
+          certificate.check_private_key(key)
+        rescue ArgumentError
+          raise CryptographicError, "The key #{where} is a public key: the certificate's private key is needed."
         end
 
         # The certificate in data, PEM (with any chain after it) or DER.

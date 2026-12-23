@@ -97,6 +97,14 @@ module HkdfGuard
               "Ignored unknown HkdfGuard options #{names}; their settings keep their defaults.")
       end
 
+      # Ruby only: HkdfGuardOptions.from_h was given an option a second time, under another spelling
+      # ("Path" and "path"), and kept the first.
+      def repeated_options_ignored(logger, names)
+        write(logger, Logger::WARN, 101, :repeated_options_ignored,
+              "Ignored HkdfGuard options given a second time under another spelling: #{names}; the first " \
+              "spelling's settings apply.")
+      end
+
       def write(logger, severity, event_id, event_name, text, exception = nil)
         return if logger.nil?
 
