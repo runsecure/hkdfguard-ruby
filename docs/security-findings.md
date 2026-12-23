@@ -79,7 +79,7 @@ other operating systems).
 | L23 | Low | Release | Release workflow runs from the tagged commit's own copy | ☐ |
 | L24 | Low | Vault generator | Spec strings written raw into generated comments | ☑ |
 | L25 | Low | Release | Reproducibility proven in one environment only | ☑ |
-| L26 | Low | Caches | Response-body wipe leaves a complete plaintext copy | ☐ partly: 2 named sites fixed, 6 more found |
+| L26 | Low | Caches | Response-body wipe leaves a complete plaintext copy | ☑ |
 | L27 | Low | Native, TrustedFile | Wipes that run only on `StandardError` | ☑ |
 | L28 | Low | Native | Closed `NativeCryptoProvider` accepts new calls while one is in flight | ☑ |
 | L29 | Low | Caches | `HttpsReader` has no deadline or size limit before the body | ☐ |

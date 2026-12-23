@@ -42,7 +42,9 @@ module HkdfGuard
         rescue Scanner::SyntaxError, JSON::ParserError
           raise InvalidDataError, "#{what} isn't valid JSON.", cause: nil
         ensure
-          ArrayUtility.zero_memory(body)
+          # shared: JSON.parse leaves body sharing its buffer with a hidden copy, which an ordinary
+          # wipe can't reach. body is the transport's own buffer, so nothing else shares it.
+          ArrayUtility.zero_memory(body, shared: true)
         end
 
         # A string, or whatever JSON stands in a string's place as its text (.NET's lenient strings).

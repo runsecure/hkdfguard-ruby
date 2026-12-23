@@ -494,8 +494,8 @@ the descriptor open and propagates raw.
 **Done when:** each finding's test passes, and the search for L26's pattern is recorded in the findings
 document with its result.
 
-**Status (2026-12-22): L1, L27, L28, both nits and L26's two named sites done, not yet committed. The
-L26 sweep found six more sites, not yet fixed.** As built:
+**Status (2026-12-22): done.** The findings and nits were committed in `881ffc7`; the L26 sweep's sites
+are not yet committed. As built:
 - **L1.** `SecretBuffer#dup` and `#clone` are overridden to raise before Ruby allocates a copy.
   `initialize_copy` stays as a backstop for `Kernel#dup` bound past them: it undefines the copy's
   finalizer and clears its `@pointer`, `@release` and `@lock` before raising. The new test makes 200
@@ -524,7 +524,7 @@ L26 sweep found six more sites, not yet fixed.** As built:
 **The L26 sweep.** Every `zero_memory` call site was audited, and the suspect ones verified by script on
 Ruby 3.4.13. The embed limit is 615 bytes, so 32-byte keys and ordinary Vault tokens are never shared.
 Wiping both Strings doesn't help: both point at a hidden root that neither wipe reaches. Defects found,
-not yet fixed:
+all fixed as the third column says:
 
 | Site | Shares through | Fix |
 |---|---|---|
@@ -537,9 +537,25 @@ not yet fixed:
 | `vault_tls_options.rb:201` | `pem.b` on a private-key PEM | `[pem].pack("a*")` |
 | `tokens.rb:46` and `VaultHttp.valid_token?` | `bytes.dup`, `token.b`: only tokens over 615 bytes | Check the bytes in place; `SecretBuffer.from(bytes, keep_source: true)` |
 
-Also seen, outside `zero_memory`: `=~` and `scan` share too, so `loader.rb:183` (`pem.scan` on a private
-key) and Azure `credentials.rb:192` (`JSON.parse` of a token response) leave unwiped copies. Neither
-site wipes today.
+As built for the sweep:
+- `ArrayUtility.zero_memory(string, shared: true)` first zeroes the buffer string points at, shared or
+  not, then wipes string as before. It is opt-in and used once, in `VaultJson.parse`, on the transport's
+  own buffer. On a caller's String it could zero a frozen literal that shares the buffer.
+- `SecretBuffer#write(string, offset, from:, length:)` copies a range straight from the String's memory.
+  The resolver's `copy` uses it instead of a `byteslice`.
+- `Text.utf8_of` copies with `[text].pack("a*")`, or relabels its own `encode` result in place.
+- `write_from_io` reads with `io.read(nil, buffer)`, so `io` must take a buffer argument, as `IO` and
+  `StringIO` do. `perform` relabels `JSON.generate`'s result in place. The transport appends a chunk
+  that fits as it is. `read_pem` copies with `pack`. `valid_token?` checks the bytes in place;
+  `StaticVaultToken.protect` encrypts from a `SecretBuffer`. The `TOKEN` regexp is gone.
+- Tests: `test/buffer_sharing_test.rb` in the Vault gem has one heap-scan test per Vault site, and the
+  resolver and `zero_memory` have their own. Each fails on the old code; each resolver fix is needed on
+  its own.
+
+Left, outside `zero_memory`: `=~` and `scan` share too, so `loader.rb:183` (`pem.scan` on a private key)
+and Azure `credentials.rb:192` (`JSON.parse` of a token response) leave unwiped copies. Neither site
+wipes today. The first is rewritten by group 11's PEM-marker fix; the second is the Azure-tokens-as-
+Strings observation.
 
 ---
 

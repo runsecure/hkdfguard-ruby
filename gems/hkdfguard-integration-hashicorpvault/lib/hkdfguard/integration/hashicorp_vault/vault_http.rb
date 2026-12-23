@@ -19,16 +19,16 @@ module HkdfGuard
         # The most bytes read of an error body; Vault's own are far smaller.
         MAX_ERROR_BODY_BYTES = 64 * 1024
 
-        TOKEN = /\A[\x21-\x7E]+\z/n
         SEGMENT = /\A[A-Za-z0-9\-_.]+\z/
         LOOPBACK_NAMES = %w[localhost loopback].freeze
-        private_constant :TOKEN, :SEGMENT, :LOOPBACK_NAMES
+        private_constant :SEGMENT, :LOOPBACK_NAMES
 
         module_function
 
-        # Whether token can go in a header: non-empty printable ASCII, with no spaces.
+        # Whether token can go in a header: non-empty printable ASCII, with no spaces. Reads the bytes
+        # in place: token.b would share a long token's buffer, beyond the reach of its wipe.
         def valid_token?(token)
-          token.is_a?(String) && TOKEN.match?(token.b)
+          token.is_a?(String) && !token.empty? && token.each_byte.all? { |byte| byte.between?(0x21, 0x7E) }
         end
 
         # Whether path is '/'-separated segments, each valid_path_segment?: a path that stays where it's put.

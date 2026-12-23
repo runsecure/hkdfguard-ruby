@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require_relative "../../../test/support/heap_scan"
 
 class ArrayUtilityTest < Minitest::Test
   def test_zero_memory_wipes_in_place_keeping_length_and_encoding
@@ -19,6 +20,31 @@ class ArrayUtilityTest < Minitest::Test
 
     assert_equal "x" * 100, original
     assert_equal "\0" * 100, copy
+  end
+
+  def test_zero_memory_shared_also_zeroes_the_buffer_it_shares
+    original = +("x" * 1_000)
+    copy = original.dup
+    HkdfGuard::ArrayUtility.zero_memory(copy, shared: true)
+
+    assert_equal "\0" * 1_000, copy
+    assert_equal "\0" * 1_000, original, "the sharer sees the zeroed buffer"
+  end
+
+  # What shared: true is for: JSON.parse leaves the String it read sharing its buffer with a hidden
+  # copy, which the default wipe can't reach.
+  def test_zero_memory_shared_leaves_no_copy_after_json_parse
+    { false => 1, true => 0 }.each do |shared, expected|
+      secret = HkdfGuardTest::HeapScan.secret
+      left = HkdfGuardTest::HeapScan.copies_left(secret) do
+        body = +'{"value":"' << secret << %(","id":"#{'x' * 1_000}"})
+        HkdfGuard::ArrayUtility.zero_memory(secret)
+        JSON.parse(body)["value"].then { |value| HkdfGuard::ArrayUtility.zero_memory(value) }
+        HkdfGuard::ArrayUtility.zero_memory(body, shared: shared)
+      end
+
+      assert_equal expected, left, "copies left with shared: #{shared}"
+    end
   end
 
   def test_zero_memory_leaves_nil_frozen_and_empty_strings
@@ -147,6 +173,16 @@ class SecretBufferTest < Minitest::Test
     assert_raises(ArgumentError) { buffer.read(0, -1) }
     assert_raises(ArgumentError) { buffer.read(4, 5) }
     buffer.write("")
+    buffer.write("0123456789", 1, from: 7)
+
+    assert_equal "x789bc".b, buffer.write("x").read
+    buffer.write("0123456789", 0, from: 2, length: 3)
+
+    assert_equal "234\0bc".b, buffer.write("\0", 3).read
+    [{ from: -1 }, { from: 11 }, { from: 2, length: -1 }, { from: 8, length: 3 }].each do |range|
+      error = assert_raises(ArgumentError) { buffer.write("0123456789", 0, **range) }
+      assert_equal "The range is outside the string.", error.message
+    end
   ensure
     buffer&.close
   end

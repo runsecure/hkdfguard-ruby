@@ -293,7 +293,10 @@ module HkdfGuard
             catch(:limit) do
               response.read_body do |chunk|
                 wanted = read_limit + 1 - body.bytesize
-                body, capacity = append(body, capacity, chunk.byteslice(0, wanted), read_limit + 1)
+                # The chunk itself when it fits: a byteslice covering all of it would share its
+                # buffer, so wiping both would leave that buffer. A shorter head slice copies.
+                bytes = chunk.bytesize <= wanted ? chunk : chunk.byteslice(0, wanted)
+                body, capacity = append(body, capacity, bytes, read_limit + 1)
                 ArrayUtility.zero_memory(chunk)
                 if body.bytesize > read_limit
                   truncated = true

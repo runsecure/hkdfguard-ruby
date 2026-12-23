@@ -210,7 +210,9 @@ module HkdfGuard
         def write_from_io(path, io, options = nil)
           raise ArgumentError, "An IO is required." unless io.respond_to?(:read)
 
-          body = io.read.to_s.b
+          # Read into a buffer of its own: io.read's result, then .b, would share one, and StringIO's
+          # read shares the String it reads from; the wipe below would reach neither.
+          body = io.read(nil, String.new(encoding: Encoding::BINARY)) || String.new(encoding: Encoding::BINARY)
           begin
             write_from_bytes(path, body, options)
           ensure
@@ -240,7 +242,8 @@ module HkdfGuard
         def perform(method, path, body = nil, query = nil, options = nil, data_type = nil) # rubocop:disable Metrics/ParameterLists
           return send_bytes(method, path, nil, query, options, data_type) if body.nil?
 
-          json = JSON.generate(body).b
+          # Relabelled in place, not .b: that would share the buffer, and the wipe reach only a copy.
+          json = JSON.generate(body).force_encoding(Encoding::BINARY)
           begin
             send_bytes(method, path, json, query, options, data_type)
           ensure

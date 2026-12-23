@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require_relative "../../../test/support/heap_scan"
 
 class ResolverTest < Minitest::Test
   include ResolverTestSupport
@@ -39,6 +40,42 @@ class ResolverTest < Minitest::Test
   end
 
   def assert_wiped(destination) = assert_predicate(destination, :zero?)
+
+  # Answers from SecretBuffers, outside Ruby's heap, so a heap scan sees only the resolver's copies.
+  class BufferValueProvider < ResolverTestSupport::R::ValueProviderBase
+    def initialize(values)
+      super()
+      @values = values
+    end
+
+    def try_get_bytes(key, destination, offset)
+      value = @values.fetch(key)
+      value.with_bytes { |bytes| destination.write(bytes, offset) }
+      [ResolverTestSupport::R::ValueStatus::FOUND, value.bytesize]
+    end
+  end
+
+  # L26 sweep (second review): neither the caller's UTF-8 source nor a value resolved again (a PEM
+  # holding an item) leaves a copy of the secret: no .b of the source, no substring of a value.
+  def test_resolving_leaves_no_copy_of_the_secret
+    secret = HkdfGuardTest::HeapScan.secret
+    pad = "x" * 1_000
+    left = HkdfGuardTest::HeapScan.copies_left(secret) do
+      values = { "Pem" => HkdfGuard::SecretBuffer.from(+"${Region}" << secret << pad),
+                 "Region" => HkdfGuard::SecretBuffer.from(+"eu") }
+      source = "#{secret}#{pad}${Pem}#{pad}"
+      HkdfGuard::ArrayUtility.zero_memory(secret)
+      reader = R::ConfigurationItemReader.new(R::DefaultToken.new)
+      reader.read_keys_all([source, "${Region}"])
+      destination = HkdfGuard::SecretBuffer.new(4_000)
+      R::ConfigurationItemResolver.new(R::DefaultToken.new, reader, BufferValueProvider.new(values))
+                                  .resolve(source, destination)
+      HkdfGuard::ArrayUtility.zero_memory(source)
+      [destination, *values.values].each(&:close)
+    end
+
+    assert_equal 0, left
+  end
 
   def test_items_are_replaced
     {

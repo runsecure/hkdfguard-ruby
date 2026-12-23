@@ -12,12 +12,20 @@ module HkdfGuard
 
     # Overwrites every byte of string with zero, in place, keeping its length. Does nothing to a
     # frozen or empty String (there is nothing it may change). Returns string.
-    def zero_memory(string)
+    #
+    # A String may share its buffer with others (a dup, .b, a substring running to its end, or what
+    # JSON.parse keeps while it reads). setbyte gives string a buffer of its own before the zeroing, so
+    # by default only string's own bytes are wiped and the shared buffer is left as it was.
+    #
+    # shared: true also zeroes the shared buffer, first, through string's view of it - for a String
+    # the library built itself, whose sharers can only be the library's own copies. Never for a
+    # caller's String: its buffer may be shared with a frozen literal, which would be zeroed with it.
+    def zero_memory(string, shared: false)
       return string if string.nil? || string.frozen? || string.empty?
 
-      # setbyte gives string its own buffer if it shared one, so the zeroing below reaches only it.
-      string.setbyte(0, 0)
       size = string.bytesize
+      Fiddle::Pointer.to_ptr(string)[0, size] = "\0" * size if shared
+      string.setbyte(0, 0)
       Fiddle::Pointer.to_ptr(string)[0, size] = "\0" * size
       string.force_encoding(string.encoding) # forget the cached character range
     end
@@ -118,13 +126,17 @@ module HkdfGuard
       @pointer
     end
 
-    # Copies string's bytes in at offset, whatever its encoding, making no copy of its own.
-    def write(string, offset = 0)
+    # Copies string's bytes in at offset, whatever its encoding, making no copy of its own. from and
+    # length pick a range of string: it is copied straight from string's memory, never through a
+    # substring (which could share string's buffer and outlive a wipe).
+    def write(string, offset = 0, from: 0, length: string.bytesize - from)
       @lock.synchronize do
-        size = string.bytesize
-        raise ArgumentError, "The bytes don't fit the buffer." if offset.negative? || offset + size > bytesize
+        if from.negative? || length.negative? || from + length > string.bytesize
+          raise ArgumentError, "The range is outside the string."
+        end
+        raise ArgumentError, "The bytes don't fit the buffer." if offset.negative? || offset + length > bytesize
 
-        pointer[offset, size] = string if size.positive?
+        pointer[offset, length] = Fiddle::Pointer.to_ptr(string) + from if length.positive?
       end
       self
     end

@@ -194,7 +194,7 @@ module HkdfGuard
         def read_pem(file, pem, &)
           return read_trusted(file, MAX_PEM_BYTES) { |buffer| buffer.with_bytes(&) } if file
 
-          copy = pem.b
+          copy = [pem].pack("a*") # binary, and sharing no buffer with pem, unlike pem.b
           begin
             yield copy
           ensure

@@ -47,7 +47,14 @@ module HkdfGuard
           when String
             return [text, false] if text.encoding == Encoding::BINARY
 
-            bytes = Plaintext::BYTE_ENCODINGS.include?(text.encoding) ? text.b : text.encode(Encoding::UTF_8).b
+            # A copy of text's bytes that shares no buffer, so the caller's zero_memory of it is
+            # complete: not text.b, which shares text's buffer (and would leave the caller's own
+            # later wipe of text with a hidden copy it can't reach).
+            bytes = if Plaintext::BYTE_ENCODINGS.include?(text.encoding)
+                      [text].pack("a*")
+                    else
+                      text.encode(Encoding::UTF_8).force_encoding(Encoding::BINARY)
+                    end
             [bytes, true]
           else raise ArgumentError, "Text must be a String or a HkdfGuard::SecretBuffer."
           end

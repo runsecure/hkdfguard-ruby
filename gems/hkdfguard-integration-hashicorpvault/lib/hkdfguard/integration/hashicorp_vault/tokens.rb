@@ -43,7 +43,14 @@ module HkdfGuard
                     "A Vault token is printable ASCII, with no spaces."
             end
 
-            new(token_protector.encrypt(bytes.dup))
+            # A SecretBuffer, not bytes.dup: a dup of a long token shares its buffer, and neither
+            # the protector's wipe of the dup nor consume's of bytes would reach that buffer.
+            plaintext = SecretBuffer.from(bytes, keep_source: true)
+            begin
+              new(token_protector.encrypt(plaintext))
+            ensure
+              plaintext.close
+            end
           end
         end
 

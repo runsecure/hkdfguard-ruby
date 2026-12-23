@@ -192,16 +192,14 @@ module HkdfGuard
             ArrayUtility.zero_memory(copy) if copy
           end
 
-          # Copies length bytes of text from offset, wiping the temporary slice.
+          # Copies length bytes of text from offset straight into the destination: no substring, which
+          # when it runs to text's end shares text's buffer and outlives the wipe of text.
           def copy(text, offset, length)
             raise DestinationTooSmallError if length > @destination.bytesize - @written
             return if length.zero?
 
-            slice = text.byteslice(offset, length)
-            @destination.write(slice, @written)
+            @destination.write(text, @written, from: offset, length: length)
             @written += length
-          ensure
-            ArrayUtility.zero_memory(slice) if slice
           end
         end
         private_constant :Resolution
