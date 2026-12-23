@@ -538,7 +538,7 @@ module HkdfGuard
             raise ArgumentError, "Vault's address is required." if address.nil?
 
             uri = parse_address(address)
-            return unix_address(uri) if uri.scheme == "unix"
+            return unix_address(uri, address.to_s) if uri.scheme == "unix"
 
             unless uri.absolute? && !uri.host.to_s.empty?
               raise ArgumentError, "Vault's address #{VaultHttp.redacted(uri)} isn't absolute, e.g. https://vault.example.com:8200."
@@ -567,14 +567,19 @@ module HkdfGuard
                   cause: nil
           end
 
-          def unix_address(uri)
-            socket = URI.decode_www_form_component(uri.path.to_s.gsub("+", "%2B"))
+          # A Windows socket keeps its drive, in unix://C:/... or unix:///C:/.... It is matched in the
+          # address as given: URI reads the first form's drive as host "C" and writes it back without
+          # its colon.
+          def unix_address(uri, address)
+            drive = address[%r{\Aunix:///?([A-Za-z]:)/}i, 1]
+            path = drive ? uri.path.to_s.delete_prefix("/#{drive}") : uri.path.to_s
+            socket = URI.decode_www_form_component(path.gsub("+", "%2B"))
             if socket.delete("/").empty?
               raise ArgumentError,
                     "Vault's address #{VaultHttp.redacted(uri)} names no socket, e.g. unix:///var/run/vault.sock."
             end
 
-            ["http://localhost", socket]
+            ["http://localhost", "#{drive}#{socket}"]
           end
 
           def check(options)
