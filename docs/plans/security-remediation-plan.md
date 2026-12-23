@@ -812,7 +812,7 @@ message and the docs that only the current `ENV` is checked.
 **Done when:** the loader refuses to load with `DYLD_LIBRARY_PATH` set, on a real macOS run of the
 native tests.
 
-**Status (2026-12-23): done, not yet committed.** As built:
+**Status (2026-12-23): done, committed in `5fb5ccf`.** As built:
 - **Refused outright.** `DYLD_LIBRARY_PATH` is in `REFUSED_DYLD_VARIABLES`, so any non-empty value
   refuses before anything else is checked (decision 6). This removes the window between the check and
   `dlopen`, and with it the need to check each entry's owner and mode. The leaf-name check went with
@@ -868,6 +868,35 @@ commit's own copy) is still open and depends on GitHub settings.
 
 **Done when:** each malformed gem is reported, and `--check-published` fails for a version that is
 listed without a ruby-platform digest.
+
+**Status (2026-12-23): done, not yet committed.** As built:
+- **L39, paths.** `check_files` refuses any path for which `clean_path?` is false: absolute, a `..`
+  part, or different from its `Pathname#cleanpath` (a `.` part or an empty one). The message is
+  "hkdfguard-x ships lib/hkdfguard/../rubygems_plugin.rb, which isn't a clean relative path." The
+  `lib/hkdfguard/` test runs only on clean paths. `shared_files` keys on the cleaned path, so
+  `lib/hkdfguard/./y.rb` in one gem and `lib/hkdfguard/y.rb` in another are reported as one file.
+- **L39, identity.** A new `check_identity(spec, name)`, run by `check` on each package with the name its
+  file stands for, reports a spec whose name differs ("hkdfguard-x-1.0.0.gem holds hkdfguard-other, not
+  hkdfguard-x.") and a platform other than ruby. It is separate from `check_gem`, whose messages name
+  `spec.name`.
+- **L40, yanked versions confirmed.** RubyGems.org's source settles it: the v1 versions API
+  (`Api::V1::VersionsController#show`) and the v2 one both read `Rubygem#public_versions`, which is
+  `versions.by_position.published`, and `published` is `indexed`. A yanked version is listed by neither,
+  and nothing public serves its digest. So that case is documented, not checked: the header of
+  `push_gems.rb` and the workflow's comment say a pushed-then-yanked version passes the pre-check and
+  fails at the push, after the GitHub Release.
+- **L40, the fix (decision 7).** `published_mismatch` now looks at every entry for the version
+  (`listed`). No entry still passes, since nothing is known to be there. An entry with no ruby-platform
+  SHA-256 (another platform only, or a ruby entry without `sha`) fails: "…'s version is listed on
+  RubyGems.org with no SHA-256 for the ruby platform (listed: java), so its bytes can't be compared."
+  `published_sha`, which the push path uses, is now `ruby_sha(listed(...))`, so it behaves as before.
+- Tests: an unclean path of each kind (`..`, `.`, absolute, leading `..`, empty part); two spellings of
+  one path in two gems; a gem of another name, and one for another platform; through `check`, a file
+  named for one gem holding another, for x86_64-linux; and `--check-published` with a java-only entry,
+  a ruby entry without `sha`, and another version only.
+- Checks: each new test fails on the old code (4 in `check_gems_test.rb`, 1 in `push_gems_test.rb`).
+  `rake build:check` passes on the repository's 19 gems, the full `rake test` passes, and RuboCop is
+  clean. The scripts aren't in the per-gem coverage run.
 
 ---
 

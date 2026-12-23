@@ -7,7 +7,8 @@
 #
 # Refuses to pass unless, for every gem in gems/:
 #
-# * pkg holds exactly one .gem for it, and nothing else;
+# * pkg holds exactly one .gem for it, and nothing else, and that file holds the gem it is named for,
+#   for the ruby platform;
 # * every gem has the repository's VERSION, and with --tag that version is the tag without its "v";
 # * every gem is MPL-2.0, carries the repository's LICENSE byte for byte, requires MFA to push, and
 #   may be pushed to RubyGems.org only;
@@ -15,12 +16,13 @@
 #   published; every other runtime dependency is one THIRD_PARTY lists, with its requirement;
 # * no gem builds an extension or installs an executable, and each loads from lib alone;
 # * every gem installs files only under lib/hkdfguard/ (the hkdfguard meta-gem: lib/hkdfguard.rb
-#   alone), ships no tests, and no two gems install the same file; the files a gem holds are those its
-#   specification lists;
+#   alone), each named by a clean relative path, ships no tests, and no two gems install the same file;
+#   the files a gem holds are those its specification lists;
 # * the hkdfguard meta-gem depends on the core gems.
 #
 # Standard library and RubyGems only, so it runs before anything is installed.
 
+require "pathname"
 require "rubygems/package"
 
 ROOT = File.expand_path("..", __dir__)
@@ -47,16 +49,30 @@ def check(directory, tag)
   (found - expected.keys).each { |file| problems << "#{directory} holds #{file}, which isn't a gem being published." }
   (expected.keys - found).each { |file| problems << "#{directory} has no #{file}." }
 
-  packages = (expected.keys & found).map { |file| Gem::Package.new(File.join(directory, file)) }
-  packages.each { |package| problems.concat(check_gem(package.spec, package, version, license, expected.values)) }
-  problems + shared_files(packages)
+  packages = (expected.keys & found).to_h { |file| [Gem::Package.new(File.join(directory, file)), expected[file]] }
+  packages.each do |package, name|
+    problems.concat(check_identity(package.spec, name))
+    problems.concat(check_gem(package.spec, package, version, license, expected.values))
+  end
+  problems + shared_files(packages.keys)
 end
 
-# A file two gems install would be overwritten by whichever is installed last.
+# The file named for name holds name, for the ruby platform: every check below is of spec.name.
+def check_identity(spec, name)
+  problems = []
+  problems << "#{name}-#{spec.version}.gem holds #{spec.name}, not #{name}." unless spec.name == name
+  problems << "#{name} is for platform #{spec.platform}, not ruby." unless spec.platform == Gem::Platform::RUBY
+  problems
+end
+
+# A file two gems install would be overwritten by whichever is installed last, however its path is
+# spelled.
 def shared_files(packages)
   owners = Hash.new { |hash, key| hash[key] = [] }
   packages.each do |package|
-    package.spec.files.each { |path| owners[path] << package.spec.name if path.start_with?("lib/") }
+    package.spec.files.map { |path| Pathname(path).cleanpath.to_s }.uniq.each do |path|
+      owners[path] << package.spec.name if path.start_with?("lib/")
+    end
   end
   owners.filter_map { |path, names| "#{path} is installed by #{names.join(' and ')}." if names.length > 1 }
 end
@@ -121,8 +137,12 @@ def check_contents(spec, entries)
   problems + missing.map { |path| "#{spec.name}'s specification lists #{path}, which it doesn't hold." }
 end
 
+# RubyGems installs lib/hkdfguard/../x.rb as lib/x.rb, so a path is checked only once it is already
+# clean: relative, with no "." or ".." part and no empty one.
 def check_files(spec)
   spec.files.filter_map do |path|
+    next "#{spec.name} ships #{path}, which isn't a clean relative path." unless clean_path?(path)
+
     allowed = if spec.name == "hkdfguard" then path == "lib/hkdfguard.rb"
               else path.start_with?("lib/hkdfguard/") && path.end_with?(".rb")
               end
@@ -130,6 +150,10 @@ def check_files(spec)
 
     "#{spec.name} ships #{path}, outside lib/hkdfguard/."
   end
+end
+
+def clean_path?(path)
+  Pathname(path).relative? && path == Pathname(path).cleanpath.to_s && !path.split("/").include?("..")
 end
 
 def contents(package, path)

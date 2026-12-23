@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require "minitest/mock"
 load File.join(REPO, "scripts", "check_gems.rb")
 require File.join(REPO, "gemspec_helper")
 
@@ -58,6 +59,51 @@ class CheckGemsTest < Minitest::Test
   def test_the_push_host_must_be_rubygems_only
     assert_equal(["hkdfguard-x may be pushed to nil, not only https://rubygems.org."],
                  problems { |spec| spec.metadata.delete("allowed_push_host") })
+  end
+
+  def test_a_path_that_isnt_already_clean_is_refused
+    assert_equal(["hkdfguard-x ships lib/hkdfguard/../rubygems_plugin.rb, which isn't a clean relative path."],
+                 problems("lib/hkdfguard/../rubygems_plugin.rb" => ""))
+    assert_equal(["hkdfguard-x ships lib/hkdfguard/./y.rb, which isn't a clean relative path."],
+                 problems("lib/hkdfguard/./y.rb" => ""))
+    spec = Gem::Specification.new { |s| s.name = "hkdfguard-x" }
+    spec.files = %w[../lib/hkdfguard/y.rb /lib/hkdfguard/y.rb lib//hkdfguard/y.rb lib/hkdfguard/y.rb]
+
+    assert_equal(%w[../lib/hkdfguard/y.rb /lib/hkdfguard/y.rb lib//hkdfguard/y.rb].map do |path|
+      "hkdfguard-x ships #{path}, which isn't a clean relative path."
+    end, check_files(spec))
+  end
+
+  def test_two_spellings_of_one_path_are_one_file
+    packages = [%w[hkdfguard-x lib/hkdfguard/y.rb], %w[hkdfguard-z lib/hkdfguard/./y.rb]].map do |name, path|
+      Gem::Package.new(build_gem(@dir, name, files: { path => "" }))
+    end
+
+    assert_equal ["lib/hkdfguard/y.rb is installed by hkdfguard-x and hkdfguard-z."], shared_files(packages)
+  end
+
+  def test_a_gem_must_be_the_gem_its_file_stands_for_on_the_ruby_platform
+    assert_empty check_identity(Gem::Package.new(build_gem(@dir, "hkdfguard-x")).spec, "hkdfguard-x")
+    other = Gem::Package.new(build_gem(@dir, "hkdfguard-other")).spec
+
+    assert_equal ["hkdfguard-x-1.0.0.gem holds hkdfguard-other, not hkdfguard-x."],
+                 check_identity(other, "hkdfguard-x")
+    linux = Gem::Package.new(build_gem(@dir, "hkdfguard-x") { |s| s.platform = "x86_64-linux" }).spec
+
+    assert_equal ["hkdfguard-x is for platform x86_64-linux, not ruby."], check_identity(linux, "hkdfguard-x")
+  end
+
+  def test_check_reports_a_gem_whose_file_is_named_for_another
+    version = File.read(File.join(REPO, "VERSION")).strip
+    pkg = Dir.mktmpdir
+    path = build_gem(@dir, "hkdfguard-other", version) { |s| s.platform = "x86_64-linux" }
+    FileUtils.mv(path, File.join(pkg, "hkdfguard-x-#{version}.gem"))
+    problems = stub(:gem_names, ["hkdfguard-x"]) { check(pkg, nil) }
+
+    assert_includes problems, "hkdfguard-x-#{version}.gem holds hkdfguard-other, not hkdfguard-x."
+    assert_includes problems, "hkdfguard-x is for platform x86_64-linux, not ruby."
+  ensure
+    FileUtils.rm_rf(pkg)
   end
 
   def test_a_gem_must_hold_exactly_the_files_its_specification_lists

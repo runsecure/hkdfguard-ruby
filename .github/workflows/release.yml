@@ -170,7 +170,9 @@ jobs:
         run: rake build:check
 
       # A version can't be replaced on RubyGems.org. One already there as other bytes (a release
-      # re-run from another commit) stops here, before anything is attested or published.
+      # re-run from another commit), or listed with no ruby-platform digest, stops here, before
+      # anything is attested or published. A yanked version isn't listed, so it isn't caught here:
+      # its push fails in the rubygems job, after the GitHub Release.
       - name: Check none is on RubyGems.org as other bytes
         run: ruby scripts/push_gems.rb --check-published pkg
 

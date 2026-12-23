@@ -13,8 +13,11 @@
 #
 #   ruby scripts/push_gems.rb --check-published pkg
 #
-# pushes nothing: it fails if any gem's version is already on RubyGems.org with other bytes, so a
-# release can stop before it publishes anything.
+# pushes nothing: it fails if any gem's version is already on RubyGems.org with other bytes, or is
+# listed there with no ruby-platform SHA-256 to compare, so a release can stop before it publishes
+# anything. It can't see a yanked version: RubyGems.org's versions APIs list only versions still
+# indexed, and nothing public serves a yanked gem's digest. A release whose version was pushed and
+# yanked passes this check and fails at the push, after the GitHub Release is published.
 
 require "English"
 require "digest"
@@ -52,23 +55,36 @@ def published_versions(name)
   JSON.parse(response.body)
 end
 
-# The SHA-256 RubyGems.org serves for the gem at path's name and version (ruby platform), or nil when
-# it has none.
-def published_sha(path, versions: method(:published_versions))
+# The entries RubyGems.org lists for the gem at path's name and version, on any platform.
+def listed(path, versions)
   spec = Gem::Package.new(path).spec
-  entry = versions.call(spec.name).find do |version|
-    version["number"] == spec.version.to_s && version.fetch("platform", "ruby") == "ruby"
-  end
-  entry&.fetch("sha", nil)
+  versions.call(spec.name).select { |version| version["number"] == spec.version.to_s }
 end
 
-# Why the gem at path can't be published as it is: its version is on RubyGems.org with other bytes.
-def published_mismatch(path, versions: method(:published_versions))
-  served = published_sha(path, versions: versions)
-  local = Digest::SHA256.file(path).hexdigest
-  return nil if served.nil? || served == local
+# The SHA-256 of the ruby-platform entry among entries, or nil when there is none.
+def ruby_sha(entries) = entries.find { |version| version.fetch("platform", "ruby") == "ruby" }&.fetch("sha", nil)
 
-  "#{File.basename(path)} is already on RubyGems.org as other bytes (SHA-256 #{served}, not #{local})."
+# The SHA-256 RubyGems.org serves for the gem at path's name and version (ruby platform), or nil when
+# it has none.
+def published_sha(path, versions: method(:published_versions)) = ruby_sha(listed(path, versions))
+
+# Why the gem at path can't be published as it is: its version is on RubyGems.org with other bytes, or
+# is listed there with no ruby-platform digest, so nothing shows it is these bytes.
+def published_mismatch(path, versions: method(:published_versions))
+  entries = listed(path, versions)
+  return nil if entries.empty?
+
+  served = ruby_sha(entries)
+  local = Digest::SHA256.file(path).hexdigest
+  return nil if served == local
+
+  name = File.basename(path)
+  if served.nil?
+    platforms = entries.map { |version| version.fetch("platform", "ruby") }.uniq.join(", ")
+    return "#{name}'s version is listed on RubyGems.org with no SHA-256 for the ruby platform " \
+           "(listed: #{platforms}), so its bytes can't be compared."
+  end
+  "#{name} is already on RubyGems.org as other bytes (SHA-256 #{served}, not #{local})."
 end
 
 def gem_push(path)

@@ -83,4 +83,17 @@ class PushGemsTest < Minitest::Test
                  check_published(@dir, versions: versions)
     assert_empty check_published(@dir, versions: ->(_) { [] })
   end
+
+  # The version is there, but nothing says it is these bytes: fail, as the push does.
+  def test_check_published_fails_a_listed_version_with_no_ruby_platform_digest
+    path = build_gem(@dir, "hkdfguard-a")
+
+    assert_equal ["hkdfguard-a-1.0.0.gem's version is listed on RubyGems.org with no SHA-256 for the ruby " \
+                  "platform (listed: java), so its bytes can't be compared."],
+                 check_published(@dir, versions: served(path, platform: "java"))
+    assert_equal ["hkdfguard-a-1.0.0.gem's version is listed on RubyGems.org with no SHA-256 for the ruby " \
+                  "platform (listed: ruby), so its bytes can't be compared."],
+                 check_published(@dir, versions: served(path, nil))
+    assert_empty check_published(@dir, versions: served(path, number: "2.0.0"))
+  end
 end
