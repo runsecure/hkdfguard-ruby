@@ -101,7 +101,9 @@ A followed redirect may go only to the address's own scheme, host and port, or t
 
 To trust a private CA or present a client certificate, set `tls` to a `VaultTlsOptions`. It takes PEM
 files or PEM text, as vault-client-go does, or a password-protected PKCS#12 trust store
-(`trust_store_file`) and client key store (`client_key_store_file`).
+(`trust_store_file`) and client key store (`client_key_store_file`). A PEM client key must be
+unencrypted: an encrypted one is refused, since there is nowhere to give its password. For a
+password-protected client key, use a client key store.
 
 Every TLS file must come from where only administrators could put it. The CA certificate file
 (`VAULT_CACERT`), each file in the CA directory (`VAULT_CAPATH`), the client certificate and key

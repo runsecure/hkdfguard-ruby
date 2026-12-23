@@ -50,6 +50,11 @@ class VaultClientRedirectTest < Minitest::Test
     assert_equal "this redirect status is not followed", redirect_error(303, "/v1/to").first.reason
     assert_equal "could not read the redirect location", redirect_error(302, "").first.reason
     assert_equal "could not read the redirect location", redirect_error(302, "http://[bad").first.reason
+    # L32 (second review): an opaque location parses as absolute with no host; it raised NoMethodError.
+    %w[https:evil.example http:evil.example https:/v1/to].each do |opaque|
+      assert_equal "could not read the redirect location", redirect_error(307, opaque, follow: true).first.reason,
+                   opaque
+    end
     other = vault
 
     assert_equal "the redirect would send the token over unencrypted http",
@@ -218,6 +223,12 @@ class VaultClientRedirectTest < Minitest::Test
     assert_equal "a%2Fb%20c", C.escape_path_segment("a/b c")
     assert_raises(ArgumentError) { C.escape_path_segment("a/../b", "path") }
     assert_raises(ArgumentError) { C.escape_path_segment("..", "path") }
+    # L33 (second review): an empty segment was sent escaped ("/" as %2F); the generic methods refuse it.
+    %w[/ a//b /a a/].each do |empty|
+      assert_equal "A path parameter can't have an empty segment (path).",
+                   assert_raises(ArgumentError, empty) { C.escape_path_segment(empty, "path") }.message
+    end
+    assert_equal "team%2Fkv", C.escape_path_segment("team/kv")
     assert_equal "A path parameter can't be empty (path).", assert_raises(ArgumentError) {
       C.escape_path_segment("", "path")
     }.message

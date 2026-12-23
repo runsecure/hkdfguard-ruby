@@ -65,7 +65,7 @@ module HkdfGuard
           self.class.check_namespace(namespace) unless namespace.nil? || namespace.empty?
           self.class.validate_mfa_credentials(options.mfa_credentials || [])
           headers = self.class.validate_custom_headers(options.custom_headers)
-          ttl = options.response_wrapping_ttl
+          ttl = self.class.check_wrapping_ttl(options.response_wrapping_ttl)
           mode = options.replication_forwarding_mode
           mode = replication_forwarding_mode if mode.nil? || mode == ReplicationForwardingMode::NONE
           with(token: options.token || token,
@@ -76,6 +76,14 @@ module HkdfGuard
                custom_headers: headers.empty? ? custom_headers : merge_headers(headers),
                request_callbacks: request_callbacks + Array(options.request_callbacks),
                response_callbacks: response_callbacks + Array(options.response_callbacks))
+        end
+
+        # ttl, unless it isn't nil or a non-negative number (ArgumentError), as the client's setter
+        # checks: a negative TTL would otherwise replace the client's and send the response unwrapped.
+        def self.check_wrapping_ttl(ttl)
+          return ttl if ttl.nil? || (ttl.is_a?(Numeric) && ttl >= 0)
+
+          raise ArgumentError, "The wrapping TTL must be a non-negative number of seconds."
         end
 
         # Raises ArgumentError unless namespace is printable ASCII.

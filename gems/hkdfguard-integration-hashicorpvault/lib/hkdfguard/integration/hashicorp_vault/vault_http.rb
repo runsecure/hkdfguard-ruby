@@ -80,7 +80,9 @@ module HkdfGuard
           return nil if header.nil? || header.empty?
 
           location = URI.parse(header)
-          location.absolute? ? location : URI.join(from, location)
+          location = URI.join(from, location) unless location.absolute?
+          # An opaque location ("https:evil.example") parses as absolute, with no host.
+          location.host.to_s.empty? ? nil : location
         rescue URI::Error
           nil
         end

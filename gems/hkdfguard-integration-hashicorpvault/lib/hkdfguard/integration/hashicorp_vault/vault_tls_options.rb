@@ -180,7 +180,7 @@ module HkdfGuard
                   "Could not read the client certificate and key: no certificate found."
           end
 
-          key = read_pem(client_certificate_key_file, client_certificate_key_pem) { |pem| OpenSSL::PKey.read(pem) }
+          key = read_pem(client_certificate_key_file, client_certificate_key_pem) { |pem| private_key(pem) }
           unless certificates.first.check_private_key(key)
             raise ArgumentError, "Could not read the client certificate and key: the key isn't the certificate's."
           end
@@ -200,6 +200,17 @@ module HkdfGuard
           ensure
             ArrayUtility.zero_memory(copy)
           end
+        end
+
+        # The PEM's private key. Read with an empty passphrase: with none, OpenSSL asks for one on the
+        # terminal when the key is encrypted, and loads it with whatever is typed.
+        def private_key(pem)
+          OpenSSL::PKey.read(pem, "")
+        rescue OpenSSL::PKey::PKeyError
+          raise unless pem.include?("ENCRYPTED")
+
+          raise ArgumentError, "Could not read the client certificate and key: an encrypted PEM key isn't supported. " \
+                               "Use a PKCS#12 client key store (client_key_store_file) with a protected password."
         end
 
         # The client key store's certificate with a private key: the one client_key_store_thumbprint

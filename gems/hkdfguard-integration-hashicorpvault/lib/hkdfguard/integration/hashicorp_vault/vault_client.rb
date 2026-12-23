@@ -259,10 +259,14 @@ module HkdfGuard
         end
 
         # For the generated methods: a mount path or a secret's path, which may be several segments -
-        # sent as one, its '/' escaped, which Vault decodes. A "." or ".." segment anywhere is refused.
+        # sent as one, its '/' escaped, which Vault decodes. A "." or ".." segment anywhere is refused, and
+        # an empty one ("/", "a//b", "/a"), as the generic methods refuse them.
         def self.escape_path_segment(value, parameter = "value")
           raise ArgumentError, "A path parameter can't be empty (#{parameter})." if value.to_s.empty?
-          if value.to_s.split("/", -1).intersect?([".", ".."])
+
+          segments = value.to_s.split("/", -1)
+          raise ArgumentError, "A path parameter can't have an empty segment (#{parameter})." if segments.any?(&:empty?)
+          if segments.intersect?([".", ".."])
             raise ArgumentError, "A path parameter can't hold a '.' or '..' segment: it would be resolved as a " \
                                  "relative path (#{parameter})."
           end

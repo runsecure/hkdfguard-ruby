@@ -29,6 +29,18 @@ class VaultRequestOptionsTest < Minitest::Test
     assert_predicate merged, :frozen?
   end
 
+  # L34 (second review): a request's TTL is checked as the client's setter checks it; a negative one
+  # replaced the client's and sent the response unwrapped.
+  def test_merge_refuses_a_wrapping_ttl_the_setter_would
+    base = M.new(response_wrapping_ttl: 5)
+    [-1, "60", :sixty].each do |ttl|
+      error = assert_raises(ArgumentError, ttl.inspect) { base.merge(V::VaultRequestOptions.new(response_wrapping_ttl: ttl)) }
+
+      assert_equal "The wrapping TTL must be a non-negative number of seconds.", error.message
+    end
+    assert_equal 60, base.merge(V::VaultRequestOptions.new(response_wrapping_ttl: 60)).response_wrapping_ttl
+  end
+
   def test_merge_overrides_and_adds
     base = M.new(token: :client, namespace: "ns", mfa_credentials: ["m1"],
                  custom_headers: { "a" => ["1"], "b" => ["2"] }, request_callbacks: [:r1], response_callbacks: [:s1])

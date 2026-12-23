@@ -699,6 +699,26 @@ passes no passphrase to `OpenSSL::PKey.read`, so an encrypted client key may pro
 **Done when:** `Location: https:evil.example` raises `HttpRequestError`; `kv_v2_read("/")` and `"a//b"`
 raise before sending; a negative per-request TTL raises.
 
+**Status (2026-12-23): done, not yet committed.** As built:
+- **L32.** `VaultHttp.redirect_location` returns nil for a location with no host, after resolving a
+  relative one. So `https:evil.example`, `http:evil.example` and `https:/v1/to` all fail as "could not
+  read the redirect location", where the old code raised `NoMethodError`. The check sits in
+  `redirect_location` rather than `redirect_target` to keep that method within RuboCop's complexity
+  limit.
+- **L33.** `escape_path_segment` refuses an empty segment ("/", "a//b", "/a", "a/") with "A path
+  parameter can't have an empty segment (…)". A multi-segment mount path such as `team/kv` is still sent
+  escaped. Vault's own handling of an escaped empty segment wasn't tested; the client no longer sends
+  one.
+- **L34.** The check now lives in `RequestModifiers.check_wrapping_ttl`. `merge` uses it, so a
+  per-request TTL that is negative or not a number raises `ArgumentError`, as the client's setter does.
+- **The nit, confirmed first.** Under a pseudo-terminal, `OpenSSL::PKey.read(pem)` on an encrypted key
+  printed "Enter PEM pass phrase:" and loaded the key with whatever was typed. With no terminal, it
+  printed the prompt to stderr and failed. `VaultTlsOptions#private_key` now reads with an empty
+  passphrase, which never prompts, and refuses an encrypted PEM key with a message pointing to the
+  PKCS#12 client key store. There is no option for a PEM key password; the Vault how-to says so.
+- Checks: each new test fails on the old code. Every gem is at 100% line and branch coverage, the full
+  `rake test` passes, and RuboCop is clean.
+
 ---
 
 ## Group 11 — Certificates and options

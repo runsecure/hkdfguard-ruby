@@ -85,9 +85,9 @@ other operating systems).
 | L29 | Low | Caches | `HttpsReader` has no deadline or size limit before the body | ☑ |
 | L30 | Low | Vault client | Chunk-size line read without a cap | ☑ |
 | L31 | Low | Vault client | Proxy CONNECT reply has neither the deadline nor the head cap | ☑ |
-| L32 | Low | Vault client | Opaque redirect `Location` raises `NoMethodError` | ☐ |
-| L33 | Low | Vault client | Empty inner path segments accepted | ☐ |
-| L34 | Low | Vault client | Per-request `response_wrapping_ttl` not validated | ☐ |
+| L32 | Low | Vault client | Opaque redirect `Location` raises `NoMethodError` | ☑ |
+| L33 | Low | Vault client | Empty inner path segments accepted | ☑ |
+| L34 | Low | Vault client | Per-request `response_wrapping_ttl` not validated | ☑ |
 | L35 | Low | Certificates | Public-key PEM in the key file escapes as `ArgumentError` | ☐ |
 | L36 | Low | Certificates | `LoadedCertificate` marshals its private key in the clear | ☐ |
 | L37 | Low | Options | Strict `from_h` accepts one option under two spellings | ☐ |

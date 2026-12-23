@@ -119,6 +119,13 @@ class VaultTlsOptionsTest < Minitest::Test
                  refusal(O.new(client_certificate_pem: Certs.client.pem, client_certificate_key_pem: Certs.ca.key_pem))
     assert_match(/\ACould not read the client certificate and key: /,
                  refusal(O.new(client_certificate_pem: Certs.client.pem, client_certificate_key_pem: "not a key")))
+    # Second-review nit: an encrypted PEM key was read with no passphrase, so OpenSSL asked for one on
+    # the terminal. It is refused, pointing at the key store, which holds its password protected.
+    encrypted = Certs.client.key.private_to_pem(OpenSSL::Cipher.new("aes-256-cbc"), "pw")
+
+    assert_equal "Could not read the client certificate and key: an encrypted PEM key isn't supported. Use a " \
+                 "PKCS#12 client key store (client_key_store_file) with a protected password.",
+                 refusal(O.new(client_certificate_pem: Certs.client.pem, client_certificate_key_pem: encrypted))
     bad = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
 
     assert_match(/\ACould not read the client certificate and key: /,
