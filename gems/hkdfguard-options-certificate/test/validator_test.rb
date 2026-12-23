@@ -125,6 +125,21 @@ class CertificateOptionsValidatorTest < Minitest::Test
     assert_empty problems(linux: linux(key_uri: "pkcs11:object=pin-value?pin-source=file:/etc/pin-value"))
   end
 
+  # Second-review nit: another case of the scheme, or a leading space, no longer reaches the message
+  # that quotes the URI, PIN and all.
+  def test_a_pkcs11_uri_spelled_otherwise_is_checked_and_never_quoted
+    ["PKCS11:object=k;pin-value=1234", " pkcs11:object=k?pin-value=1234", "Pkcs11:pin-value=1234"].each do |uri|
+      problem = problems(linux: linux(key_uri: uri)).first
+
+      assert_match(/holds the token's PIN/, problem, uri)
+      refute_includes problem, "1234"
+    end
+    ["PKCS11:object=k", " pkcs11:object=k"].each do |uri|
+      assert_equal ["Linux.KeyUri must begin \"pkcs11:\", in lower case with nothing before it, to be read as a " \
+                    "PKCS#11 URI."], problems(linux: linux(key_uri: uri)), uri
+    end
+  end
+
   def test_a_file_path_must_be_absolute
     { nil => "is required.", " " => "is required.", "c.p12" => "must be an absolute path, not 'c.p12'.",
       "./c.p12" => "must be an absolute path, not './c.p12'." }.each do |path, reason|

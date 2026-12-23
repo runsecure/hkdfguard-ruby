@@ -119,7 +119,7 @@ module HkdfGuard
         raise AzureCredentialError, "The Azure CLI gave no access token." unless token.is_a?(String) && !token.empty?
 
         [token, expires_at]
-      rescue JSON::ParserError, ArgumentError, TypeError, NoMethodError
+      rescue JSON::ParserError, ArgumentError, TypeError, NoMethodError, RangeError # RangeError: 1e400 is Infinity
         raise AzureCredentialError, "The Azure CLI's answer isn't an access token."
       end
     end

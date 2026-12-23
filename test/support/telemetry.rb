@@ -131,3 +131,24 @@ module HkdfGuardTest
     component.enable_sensitive_logging = previous
   end
 end
+
+module HkdfGuardTest
+  # L12 (second review): with sensitive logging off, nothing a failed operation logs or records on a
+  # span - message, status, or an exception's whole cause chain - names the secret.
+  module NameWithheld
+    def assert_name_withheld(name, logger, tracer)
+      refute_empty tracer.spans, "a span was recorded"
+      texts = Array(logger&.entries).flat_map do |entry|
+        [entry.message.to_s, entry.message.exception&.full_message.to_s]
+      end
+      tracer.spans.each do |span|
+        texts << span.status&.description.to_s
+        texts.concat(span.exceptions.map { |exception| exception.full_message(highlight: false) })
+      end
+
+      refute_empty logger.entries, "something was logged" if logger
+
+      texts.each { |text| refute_match(/#{Regexp.escape(name)}/i, text) }
+    end
+  end
+end

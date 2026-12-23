@@ -48,7 +48,14 @@ module HkdfGuard
         # OpenSSL opens a key; nil for one that can: a "pkcs11:" URI, or an absolute path (optionally
         # "file:"-prefixed).
         def self.provider_key_problem(key_uri)
-          return pkcs11_problem(key_uri) if key_uri.start_with?("pkcs11:")
+          # Any spelling of the scheme is checked for a PIN before a message could quote the URI.
+          if key_uri.strip.downcase.start_with?("pkcs11:")
+            problem = pkcs11_problem(key_uri.strip[7..])
+            return problem if problem || key_uri.start_with?("pkcs11:")
+
+            return "Linux.KeyUri must begin \"pkcs11:\", in lower case with nothing before it, to be read as a " \
+                   "PKCS#11 URI."
+          end
 
           if key_uri.start_with?("handle:")
             return "Linux.KeyUri '#{key_uri}' is a persistent TPM handle, which Ruby's OpenSSL can't open: it reads " \
@@ -64,8 +71,9 @@ module HkdfGuard
 
         # RFC 7512 puts pin-value in the query, but a PIN in any attribute, path or query, under any
         # percent-encoding of its name, is still in configuration.
-        def self.pkcs11_problem(key_uri)
-          return nil unless key_uri.delete_prefix("pkcs11:").split(/[;?&]/).any? do |attribute|
+        # attributes: the URI after its scheme.
+        def self.pkcs11_problem(attributes)
+          return nil unless attributes.split(/[;?&]/).any? do |attribute|
             name = attribute.partition("=").first.gsub(/%\h\h/) { |escape| escape[1..].hex.chr }
             name.strip.casecmp?("pin-value")
           end

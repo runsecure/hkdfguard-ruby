@@ -121,6 +121,10 @@ module HkdfGuard
         text.empty? ? nil : text
       rescue FileNotFoundError
         nil
+      rescue StandardError => e
+        # The file is named for the secret: a refusal quoting its path would name it in the log and
+        # on the populate and decrypt spans.
+        LoggedNames.raise_withheld(e, name)
       end
     end
   end

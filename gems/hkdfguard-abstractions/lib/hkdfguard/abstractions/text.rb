@@ -28,7 +28,8 @@ module HkdfGuard
 
         utf8
       rescue EncodingError
-        raise ArgumentError, "The #{what} is not valid UTF-8 text."
+        # No cause: Ruby's conversion error quotes the bytes it stopped at, part of a name.
+        raise ArgumentError, "The #{what} is not valid UTF-8 text.", cause: nil
       end
 
       # text's UTF-8 bytes, binary, with only ASCII a-z upper-cased.

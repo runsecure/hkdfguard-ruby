@@ -31,6 +31,27 @@ module HkdfGuard
 
         text.gsub(/#{Regexp.escape(name)}/i, WITHHELD)
       end
+
+      # Raises error again, or - when its message names name and sensitive logging is off - a copy of
+      # the same class whose message has name withheld, with no cause: a span records the whole cause
+      # chain (full_message), and a cause such as an Errno quotes the path. Call from a rescue.
+      #
+      # The copy is made afresh, not by error.exception(text): that clones the cause too, and raise's
+      # cause: nil doesn't clear one already set. Its instance variables are error's, a String among
+      # them (a FileNotFoundError's path) withheld as the message is.
+      def raise_withheld(error, name)
+        text = withhold(error.message, name)
+        raise error if text == error.message
+
+        copy = error.class.allocate
+        Exception.instance_method(:initialize).bind_call(copy, text)
+        error.instance_variables.each do |variable|
+          value = error.instance_variable_get(variable)
+          copy.instance_variable_set(variable, value.is_a?(String) ? withhold(value, name) : value)
+        end
+        copy.set_backtrace(error.backtrace)
+        raise copy, cause: nil
+      end
     end
   end
 end

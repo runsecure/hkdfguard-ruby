@@ -584,6 +584,38 @@ CLI raises a raw `FloatDomainError`.
 untrusted secret file each produce a log line and span status without the secret's name; a mixed-case
 `PKCS11:` URI with a `pin-value` produces a message without it.
 
+**Status (2026-12-22): done, not yet committed.** As built:
+- **`LoggedNames.raise_withheld(error, name)`.** It raises `error` unchanged when its message doesn't name
+  the secret or sensitive logging is on. Otherwise it raises a fresh copy of the same class: the message
+  withheld, the instance variables copied (String ones withheld too, such as a `FileNotFoundError`'s
+  path), the backtrace kept, and no cause.
+  - Why a fresh copy rather than `error.exception(text)`: that clones the cause, and
+    `raise …, cause: nil` doesn't clear a cause already set.
+  - Why no cause: OpenTelemetry's `record_exception` records `full_message`, which includes the whole
+    cause chain, and a `TrustedFile` refusal's cause can be an `Errno` quoting the path.
+- **Vault transport failures.** `HashiCorpVaultSecretCache#send_request` passes status-less
+  `HttpRequestError` and `VaultTimeoutError` through `raise_withheld`. The class is kept, so a transient
+  failure is still retried. The message reads `…GET /v1/secret/data/[name withheld] failed: …`. The
+  transport itself still quotes the path, for direct Vault client users.
+- **`ProtectedCache#add`.** A duplicate says "An item with that name has already been added." with
+  sensitive logging off. The .NET message, with the name, is kept for sensitive logging on.
+- **`FilePerSecretCache#read`.** Any refusal other than "not found" goes through `raise_withheld`, so the
+  populate and decrypt spans record it without the name. A folder path that happens to contain the name
+  is withheld there too.
+- **Nits.**
+  - A `PKCS11:`-style URI in any case or with leading space is checked for a PIN. Without one, it gets
+    a message that doesn't quote it.
+  - `HttpsReader` quotes a rejected address without user info, query or fragment, and doesn't quote
+    one it can't parse.
+  - `Text.strict_utf8` raises with `cause: nil`.
+  - The Azure CLI's `expires_on: 1e400` is an `AzureCredentialError`.
+- **Tests.** `test/support/telemetry.rb` gains `NameWithheld#assert_name_withheld`. It checks every log
+  line, the logged exception's `full_message`, and each span's status and recorded exceptions, cause
+  chains included. It is used for an unreachable Vault, a duplicate `add` and an untrusted secret file.
+  `logged_names_test.rb` covers `raise_withheld` directly.
+- Checks: each new test fails on the old code. Every gem is at 100% line and branch coverage, the full
+  `rake test` passes, and RuboCop is clean.
+
 ---
 
 ## Group 9 — HTTP limits

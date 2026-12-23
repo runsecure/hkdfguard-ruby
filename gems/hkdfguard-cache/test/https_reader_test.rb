@@ -167,6 +167,15 @@ class HttpsReaderTest < Minitest::Test
      "https://[::"].each do |address|
       assert_raises(ArgumentError, address) { Reader.new(address) }
     end
+    # Second-review nit: credentials in the address are never quoted.
+    bare = "'https://a.example/x' (its user info, query and fragment not shown)"
+    { "https://user:hunter2@a.example/x?key=k3y" => bare, "https://u:hunter2@[::" => "The store's address" }
+      .each do |address, shown|
+      message = assert_raises(ArgumentError) { Reader.new(address) }.message
+
+      assert_includes message, shown
+      refute_match(/hunter2|k3y/, message)
+    end
     [0, -1, 3601, "5"].each { |timeout| assert_raises(ArgumentError) { Reader.new("https://a", timeout: timeout) } }
     [-1, 11, 1.5].each { |retries| assert_raises(ArgumentError) { Reader.new("https://a", retries: retries) } }
     [-1, 61, "1"].each { |delay| assert_raises(ArgumentError) { Reader.new("https://a", retry_delay: delay) } }

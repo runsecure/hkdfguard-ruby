@@ -148,9 +148,22 @@ module HkdfGuard
         uri = base.is_a?(URI::Generic) ? base : URI(base.to_s)
         return uri if uri.is_a?(URI::HTTPS) && !uri.host.to_s.empty? && [uri.userinfo, uri.query, uri.fragment].none?
 
-        raise ArgumentError, "'#{base}' isn't an https address without user info, a query or a fragment."
+        raise ArgumentError, "#{shown(uri)} isn't an https address without user info, a query or a fragment."
       rescue URI::InvalidURIError
-        raise ArgumentError, "'#{base}' isn't an https address without user info, a query or a fragment."
+        # Not quoted: what couldn't be parsed may still hold credentials.
+        raise ArgumentError, "The store's address isn't an https address without user info, a query or a fragment.",
+              cause: nil
+      end
+
+      # uri quoted without its user info, query and fragment, which may hold credentials.
+      def shown(uri)
+        return "'#{uri}'" unless uri.userinfo || uri.query || uri.fragment
+
+        bare = uri.dup
+        bare.user = nil
+        bare.query = nil
+        bare.fragment = nil
+        "'#{bare}' (its user info, query and fragment not shown)"
       end
 
       def connection

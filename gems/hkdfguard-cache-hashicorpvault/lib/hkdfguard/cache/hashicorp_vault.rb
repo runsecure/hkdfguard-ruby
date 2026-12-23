@@ -168,6 +168,10 @@ module HkdfGuard
         ensure
           token.close
         end
+      rescue Vault::HttpRequestError, Vault::VaultTimeoutError => e
+        # The transport's own failures (no status) quote the request path, which ends in the secret's
+        # name. Same class, so a transient one is still retried.
+        LoggedNames.raise_withheld(e, path)
       end
 
       # An error response holds no secret: read as Vault's error list. Nothing at the path is a 404

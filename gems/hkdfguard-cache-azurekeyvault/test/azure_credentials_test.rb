@@ -69,7 +69,9 @@ class AzureCredentialsTest < Minitest::Test
       "print 'nope'" => "The Azure CLI's answer isn't an access token.",
       "print '{\"accessToken\":\"\",\"expires_on\":1}'" => "The Azure CLI gave no access token.",
       "print '{\"accessToken\":\"t\",\"expiresOn\":\"soon\"}'" => "The Azure CLI's answer isn't an access token.",
-      "print '[]'" => "The Azure CLI's answer isn't an access token."
+      "print '[]'" => "The Azure CLI's answer isn't an access token.",
+      # Second-review nit: Infinity raised a raw FloatDomainError.
+      "print '{\"accessToken\":\"t\",\"expires_on\":1e400}'" => "The Azure CLI's answer isn't an access token."
     }.each do |body, message|
       error = assert_raises(C::AzureCredentialError, body) { cli(body).token(SCOPE) }
 

@@ -4,6 +4,7 @@ require_relative "test_helper"
 
 class ProtectedCacheTest < Minitest::Test
   include CacheTest
+  include HkdfGuardTest::NameWithheld
 
   def setup
     @ring = HkdfGuardTest::FakeKeyRing.new
@@ -33,8 +34,24 @@ class ProtectedCacheTest < Minitest::Test
     @cache.add("Item", +"first")
     error = assert_raises(ArgumentError) { @cache.add("ITEM", +"second") }
 
-    assert_equal "An item with the name 'ITEM' has already been added.", error.message
+    assert_equal "An item with that name has already been added.", error.message
     assert_equal "first", @cache.decrypt("item")
+    HkdfGuardTest.with_sensitive_logging(HkdfGuard::Diagnostics::Telemetry::CACHE) do
+      error = assert_raises(ArgumentError) { @cache.add("iTeM", +"third") }
+
+      assert_equal "An item with the name 'iTeM' has already been added.", error.message
+    end
+  end
+
+  # L12 (second review): the duplicate's name is in neither the log nor the span.
+  def test_a_duplicate_add_logs_no_name
+    logger = HkdfGuardTest::RecordingLogger.new
+    cache = C::ProtectedCache.new(@ring, logger: logger)
+    cache.add("PROD-DB-ADMIN", +"first")
+    HkdfGuardTest::RecordingTracerProvider.record do |tracer|
+      assert_raises(ArgumentError) { cache.add("PROD-DB-ADMIN", +"second") }
+      assert_name_withheld("PROD-DB-ADMIN", logger, tracer)
+    end
   end
 
   def test_add_or_update_replaces

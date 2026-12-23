@@ -65,7 +65,7 @@ other operating systems).
 | L9 | Low | TrustedFile | A reader's exclusive lock blocks reads | ☑ |
 | L10 | Low | TrustedFile | Windows reader leaves unwiped copies | ☐ |
 | L11 | Low | Vault cache | Oversized response body not wiped | ☑ |
-| L12 | Low | Caches | Secret names in logged error messages | ☐ reopened |
+| L12 | Low | Caches | Secret names in logged error messages | ☑ |
 | L13 | Low | Azure cache | Non-object token response raises `TypeError` | ☑ |
 | L14 | Low | Vault client | Security switches read by truthiness | ☑ |
 | L15 | Low | Vault client | `request_timeout` not enforced on response headers | ☑ |

@@ -15,6 +15,9 @@ class TextTest < Minitest::Test
   def test_strict_utf8_refuses_invalid_text_and_non_strings
     error = assert_raises(ArgumentError) { Text.strict_utf8("\xFF".b, "name") }
     assert_equal "The name is not valid UTF-8 text.", error.message
+    # Second-review nit: no cause, since Ruby's conversion error quotes the bytes it stopped at.
+    converted = assert_raises(ArgumentError) { Text.strict_utf8("\xFF".dup.force_encoding("Shift_JIS"), "name") }
+    assert_nil converted.cause
     # An unpaired surrogate, as a .NET string may hold.
     lone = "\x00\xD8".dup.force_encoding("UTF-16LE")
     assert_raises(ArgumentError) { Text.strict_utf8(lone, "key") }

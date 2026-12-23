@@ -3,6 +3,8 @@
 require "test_helper"
 
 class HashiCorpVaultSecretCacheTest < Minitest::Test
+  include HkdfGuardTest::NameWithheld
+
   C = HkdfGuard::Cache
   V = HkdfGuard::Integration::HashiCorpVault
   Certs = HkdfGuardTest::Certificates
@@ -252,6 +254,25 @@ class HashiCorpVaultSecretCacheTest < Minitest::Test
 
     assert_raises(V::HttpRequestError) { cache(fake, logger: logger).decrypt("denied") }
     assert_includes logger.event_ids, 2
+  end
+
+  # L12 (second review): the transport's own failures quote the request path, which ends in the name.
+  def test_an_unreachable_vault_is_logged_without_the_name
+    fake = vault
+    fake.close
+    logger = HkdfGuardTest::RecordingLogger.new
+    HkdfGuardTest::RecordingTracerProvider.record do |tracer|
+      error = assert_raises(V::HttpRequestError) { cache(fake, logger: logger).decrypt("PROD-DB-ADMIN") }
+
+      assert_includes error.message, "/v1/secret/data/[name withheld]"
+      assert_nil error.cause
+      assert_name_withheld("PROD-DB-ADMIN", logger, tracer)
+    end
+    HkdfGuardTest.with_sensitive_logging(HkdfGuard::Diagnostics::Telemetry::CACHE) do
+      error = assert_raises(V::HttpRequestError) { cache(fake).decrypt("PROD-DB-ADMIN") }
+
+      assert_includes error.message, "/v1/secret/data/PROD-DB-ADMIN"
+    end
   end
 
   def test_defaults

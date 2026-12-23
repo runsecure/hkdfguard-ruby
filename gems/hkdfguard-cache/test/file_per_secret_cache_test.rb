@@ -5,6 +5,7 @@ require_relative "test_helper"
 class FilePerSecretCacheTest < Minitest::Test
   include CacheTest
   include HkdfGuardTest::TrustedFolder
+  include HkdfGuardTest::NameWithheld
 
   def setup
     super
@@ -132,6 +133,25 @@ class FilePerSecretCacheTest < Minitest::Test
     c = cache(HkdfGuard::SecureFile::KeyFileTrust::ADMINISTRATORS_ONLY)
     assert_raises(HkdfGuard::UnauthorizedAccessError) { c.decrypt("name") }
     assert_raises(HkdfGuard::UnauthorizedAccessError) { c.decrypt("name") }
+  end
+
+  # L12 (second review): the refusal quotes the file's path, which ends in the secret's name; the
+  # populate and decrypt spans record it without the name.
+  def test_a_refused_file_is_recorded_without_its_name
+    skip "root owns, and so trusts, the test folder" if root?
+    secret("PROD-DB-ADMIN", "value")
+    c = cache(HkdfGuard::SecureFile::KeyFileTrust::ADMINISTRATORS_ONLY)
+    HkdfGuardTest::RecordingTracerProvider.record do |tracer|
+      error = assert_raises(HkdfGuard::UnauthorizedAccessError) { c.decrypt("PROD-DB-ADMIN") }
+
+      assert_includes error.message, HkdfGuard::Cache::LoggedNames::WITHHELD
+      assert_name_withheld("PROD-DB-ADMIN", nil, tracer)
+    end
+    HkdfGuardTest.with_sensitive_logging(HkdfGuard::Diagnostics::Telemetry::CACHE) do
+      error = assert_raises(HkdfGuard::UnauthorizedAccessError) { c.decrypt("PROD-DB-ADMIN") }
+
+      assert_includes error.message, "PROD-DB-ADMIN"
+    end
   end
 
   def test_key_versions

@@ -37,7 +37,10 @@ module HkdfGuard
       # ASCII case, or the value is empty.
       def add(name, plaintext)
         store(Names::ADD, name, plaintext) do |entry|
-          raise ArgumentError, "An item with the name '#{name}' has already been added." unless data_add(name, entry)
+          unless data_add(name, entry)
+            what = LoggedNames.shown? ? "the name '#{name}'" : "that name"
+            raise ArgumentError, "An item with #{what} has already been added."
+          end
         end
       end
 
