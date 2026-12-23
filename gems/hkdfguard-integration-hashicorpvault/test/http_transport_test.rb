@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require_relative "../../../test/support/slow_peers"
 
 class HttpTransportTest < Minitest::Test
   V = VaultTest::V
@@ -284,6 +285,35 @@ class HttpTransportTest < Minitest::Test
 
     assert_predicate http, :proxy_from_env?
     assert_predicate http, :use_ssl?
+  end
+
+  # L31 (second review): the reply to CONNECT is within the request's timeout; a header every 0.3 s
+  # held a one-second request for 12.7 s before.
+  def test_a_proxy_trickling_its_reply_to_connect_times_out
+    proxy = HkdfGuardTest::SlowPeer.trickling_proxy
+    transport = V::HttpTransport.new(URI("https://vault.example.invalid/v1/"))
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    with_env("http_proxy" => "http://127.0.0.1:#{proxy.port}", "HTTP_PROXY" => nil, "no_proxy" => nil) do
+      error = assert_raises(V::VaultTimeoutError) { transport.request("GET", "x", timeout: 1, read_limit: 10) }
+
+      assert_match(%r{\AVault request GET /v1/x timed out after 1s}, error.message)
+    end
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 4
+  ensure
+    proxy&.close
+  end
+
+  # L30 (second review): with no timeout, a chunk-size line with no line break is refused at the line
+  # limit; before, it was buffered whole (300 MiB in the reviewer's run).
+  def test_an_endless_chunk_size_line_is_refused_without_a_timeout
+    peer = HkdfGuardTest::SlowPeer.endless_line("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",
+                                                4 * HkdfGuard::Cache::LimitedHttp::MAX_LINE_BYTES)
+    transport = V::HttpTransport.new(URI("http://127.0.0.1:#{peer.port}/v1/"))
+    error = assert_raises(V::HttpRequestError) { transport.request("GET", "x", timeout: nil, read_limit: 1024) }
+
+    assert_match(/a line of the response is longer than 65536 bytes/, error.message)
+  ensure
+    peer&.close
   end
 
   def test_refuses_a_base_that_isnt_a_uri

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require_relative "../../../test/support/slow_peers"
 require_relative "../../../test/support/heap_scan"
 
 class HttpsReaderTest < Minitest::Test
@@ -105,13 +106,74 @@ class HttpsReaderTest < Minitest::Test
 
     error = assert_raises(StoreError) { reader(server, timeout: 1).get("/slow?q=secret", {}, read_limit: 10) }
 
-    assert_match(%r{\AGET https://127\.0\.0\.1 failed: the body took more than 1 seconds}, error.message)
+    assert_match(%r{\AGET https://127\.0\.0\.1 failed: the exchange took more than 1 seconds}, error.message)
     assert_nil error.status_code
     error = HkdfGuardTest.with_sensitive_logging(HkdfGuard::Diagnostics::Telemetry::CACHE) do
       assert_raises(StoreError) { reader(server, timeout: 1).get("/slow?q=secret", {}, read_limit: 10) }
     end
 
     assert_match(%r{\AGET https://127\.0\.0\.1/slow failed: }, error.message)
+  end
+
+  # L29 (second review): the timeout covers the head too, however slowly it trickles in; before, only
+  # the body had a deadline, and a header every read timeout held a fetch indefinitely.
+  def test_a_head_trickled_in_ends_at_the_timeout
+    slow = lambda do |socket|
+      socket.write("HTTP/1.1 200 OK\r\n")
+      20.times do
+        sleep 0.3
+        socket.write("X-Slow: 1\r\n")
+      end
+      socket.write("Content-Length: 0\r\n\r\n")
+    end
+    server = fake.on("GET", "/slow-head", &->(_) { slow })
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    error = assert_raises(StoreError) { reader(server, timeout: 1).get("/slow-head", {}, read_limit: 10) }
+
+    assert_match(/the exchange took more than 1 seconds/, error.message)
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 4
+  end
+
+  # An answer finished after the watchdog fired is discarded, its body wiped. That window is too narrow
+  # to hit by timing, so the clock tells the watchdog's thread the deadline has passed and the reading
+  # thread it hasn't, and the cut does nothing.
+  def test_an_answer_finished_after_the_watchdog_fired_is_discarded
+    body = +"late answer"
+    server = fake.on("GET", "/late") { [200, {}, body] }
+    reader_thread = Thread.current
+    clock = -> { Thread.current == reader_thread ? 0.0 : 1_000.0 }
+    limited = HkdfGuard::Cache::LimitedHttp
+    limited.alias_method(:real_cut!, :cut!)
+    limited.remove_method(:cut!)
+    limited.define_method(:cut!) { nil }
+    read = nil
+    reader = reader(server, clock: clock)
+    reader.define_singleton_method(:read) { |*args| read = super(*args) }
+
+    error = assert_raises(StoreError) { reader.get("/late", {}, read_limit: 100) }
+
+    assert_match(/the exchange took more than 30 seconds/, error.message)
+    assert_equal "\0" * body.bytesize, read.body
+  ensure
+    limited&.remove_method(:cut!)
+    limited&.alias_method(:cut!, :real_cut!)
+    limited&.remove_method(:real_cut!)
+  end
+
+  # L29 and L31 (second review): a proxy's reply to CONNECT is within the timeout too.
+  def test_a_proxy_trickling_its_reply_to_connect_ends_at_the_timeout
+    proxy = HkdfGuardTest::SlowPeer.trickling_proxy
+    previous = ENV.to_h.slice("http_proxy", "no_proxy")
+    ENV["http_proxy"] = "http://127.0.0.1:#{proxy.port}"
+    ENV.delete("no_proxy")
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    error = assert_raises(StoreError) { Reader.new("https://store.example", timeout: 1, retries: 0).get("/s", {}, read_limit: 10) }
+
+    assert_match(/the exchange took more than 1 seconds/, error.message)
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 4
+  ensure
+    %w[http_proxy no_proxy].each { |name| ENV[name] = previous&.[](name) }
+    proxy&.close
   end
 
   def test_an_untrusted_server_or_no_server_is_a_failure

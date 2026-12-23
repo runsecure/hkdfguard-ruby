@@ -82,6 +82,11 @@ or `unix://C:/path/to/agent.sock`. The switches (`allow_unencrypted_http`,
 `follow_redirects`, `enforce_read_your_writes_consistency` and `VaultTlsOptions#insecure_skip_verify`)
 must be `true`, `false` or `nil`: a string such as `"false"` raises `ArgumentError`.
 
+A Vault that isn't on a loopback address is reached through the environment's proxy, as Net::HTTP
+reads it: `http_proxy` (or `HTTP_PROXY`) and `no_proxy`, for an `https` address too. `https_proxy` is
+not read. The proxy's reply to `CONNECT` is within `request_timeout`, but with a timeout of 0 nothing
+bounds it, so keep a timeout when a proxy is in the path.
+
 A followed redirect may go only to the address's own scheme, host and port, or to an origin listed in
 `redirect_hosts` (`["https://vault-2.example.com:8200"]`). Any other target raises
 `VaultRedirectError` before the token is sent there.

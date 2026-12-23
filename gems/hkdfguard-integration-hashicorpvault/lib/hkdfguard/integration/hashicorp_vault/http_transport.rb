@@ -31,7 +31,10 @@ module HkdfGuard
         # How long connecting may take at most, within a request's timeout.
         DEFAULT_CONNECT_TIMEOUT = 30
         # The most bytes the status line and headers may take. Net::HTTP sets no limit of its own.
-        MAX_HEAD_BYTES = 64 * 1024
+        MAX_HEAD_BYTES = Cache::LimitedHttp::MAX_HEAD_BYTES
+        LimitedHttp = Cache::LimitedHttp
+        Watchdog = Cache::LimitedHttp::Watchdog
+        private_constant :LimitedHttp, :Watchdog
 
         # Writes the request head - each value of a header on a line of its own, and X-Vault-Token from a
         # SecretBuffer when there is one - and wipes it once it has gone.
@@ -59,93 +62,6 @@ module HkdfGuard
           end
         end
         private_constant :Head
-
-        # Limits what the response head reads, while head_budget is set: the status line and headers
-        # together may take at most that many bytes, a single endless line included. Each line read is
-        # taken off the budget, and the buffer may never hold more than is left of it.
-        module HeadLimit
-          attr_accessor :head_budget
-
-          def readuntil(terminator, ignore_eof = false) # rubocop:disable Style/OptionalBooleanParameter -- Net's signature
-            line = super
-            @head_budget -= line.bytesize if @head_budget
-            line
-          end
-
-          private
-
-          def rbuf_fill
-            super
-            return unless @head_budget && rbuf_size > @head_budget
-
-            raise Net::HTTPBadResponse, "the response's status line and headers are longer than #{MAX_HEAD_BYTES} bytes"
-          end
-        end
-        private_constant :HeadLimit
-
-        # Net::HTTP with the response head capped (HeadLimit), and a way for another thread to cut the
-        # connection short.
-        class LimitedHttp < Net::HTTP
-          # Limits the next response head to bytes; nil once the head has been read.
-          def head_budget=(bytes)
-            @socket.head_budget = bytes
-          end
-
-          # Shuts the connection down, so a read or write blocked on it returns at once. Safe from
-          # another thread: the socket isn't closed under the reader, only shut down.
-          def cut!
-            @socket.io.to_io.shutdown(Socket::SHUT_RDWR)
-          rescue IOError, SystemCallError
-            nil
-          end
-
-          private
-
-          def on_connect
-            super
-            @socket.extend(HeadLimit)
-          end
-        end
-        private_constant :LimitedHttp
-
-        # Cuts http's connection when deadline (on clock) passes, unless stopped first: Net::HTTP's own
-        # read timeout is per read, so a response trickling in byte by byte would otherwise outlast it.
-        # Without a deadline it never fires.
-        class Watchdog
-          def initialize(http, deadline, clock)
-            @lock = Mutex.new
-            @stopped = ConditionVariable.new
-            @state = :watching
-            @thread = deadline && Thread.new { http.cut! if expired?(deadline, clock) }
-          end
-
-          def fired? = @lock.synchronize { @state == :fired }
-
-          # Stops watching: after this, it has either fired already or never will. Called again, does nothing.
-          def stop
-            @lock.synchronize do
-              @state = :stopped if @state == :watching
-              @stopped.signal
-            end
-            @thread&.join
-          end
-
-          private
-
-          # Waits until deadline or stop; true, having marked itself fired, if deadline came first.
-          def expired?(deadline, clock)
-            @lock.synchronize do
-              until @state == :stopped || (left = deadline - clock.call) <= 0
-                @stopped.wait(@lock, left)
-              end
-              return false if @state == :stopped
-
-              @state = :fired
-              true
-            end
-          end
-        end
-        private_constant :Watchdog
 
         # Net::HTTP over a unix socket: requests name localhost, as vault-client-go's do.
         class UnixHttp < LimitedHttp
@@ -204,7 +120,17 @@ module HkdfGuard
           deadline = timeout && (@clock.call + timeout)
           request = build(method, uri, headers, body, token)
           http = connection(uri, deadline)
-          http.start { exchange(http, request, deadline, read_limit) }
+          # Started before connecting, so a proxy's slow reply to CONNECT is within the deadline too.
+          watchdog = Watchdog.new(http, deadline, @clock)
+          begin
+            http.start { exchange(http, request, deadline, read_limit, watchdog) }
+          rescue StandardError
+            raise VaultTimeoutError, "the time ran out" if watchdog.fired?
+
+            raise
+          ensure
+            watchdog.stop
+          end
         rescue Timeout::Error
           raise VaultTimeoutError, "Vault request #{method} #{uri.path} timed out after #{GoDuration.format(timeout)}."
         rescue SystemCallError, SocketError, OpenSSL::SSL::SSLError, Net::ProtocolError, Net::HTTPBadResponse,
@@ -229,7 +155,8 @@ module HkdfGuard
         end
 
         # A Net::HTTP for uri, its timeouts within deadline, going direct to a loopback address or unix
-        # socket, and through the environment's proxy (http_proxy, https_proxy, no_proxy) to anything else.
+        # socket, and through the environment's proxy to anything else. Net::HTTP reads http_proxy (and
+        # no_proxy) for an https address too: https_proxy is not read.
         def connection(uri, deadline)
           remaining = remaining(deadline)
           http = if @unix_socket then UnixHttp.new("localhost", 80, nil).tap { |unix| unix.socket_path = @unix_socket }
@@ -255,31 +182,22 @@ module HkdfGuard
           end
         end
 
-        # Writes the request and reads the answer, the whole exchange within deadline: a watchdog cuts the
+        # Writes the request and reads the answer, the whole exchange within deadline: watchdog cuts the
         # connection when it passes, however slowly the answer arrives. Net::HTTP takes a connection cut
         # while it reads headers for their end, so whatever was read after the watchdog fired, however
         # complete it looks, is discarded (and wiped) as a timeout.
-        def exchange(http, request, deadline, read_limit)
+        def exchange(http, request, deadline, read_limit, watchdog)
           http.write_timeout = http.read_timeout = remaining(deadline)
           http.head_budget = MAX_HEAD_BYTES
-          watchdog = Watchdog.new(http, deadline, @clock)
-          begin
-            http.request(request) do |response|
-              http.head_budget = nil
-              answer = read(http, response, deadline, read_limit)
-              watchdog.stop
-              if watchdog.fired?
-                ArrayUtility.zero_memory(answer.body)
-                raise VaultTimeoutError, "the time ran out"
-              end
-              return answer
-            end
-          rescue StandardError
-            raise VaultTimeoutError, "the time ran out" if watchdog.fired?
-
-            raise
-          ensure
+          http.request(request) do |response|
+            http.head_budget = nil
+            answer = read(http, response, deadline, read_limit)
             watchdog.stop
+            if watchdog.fired?
+              ArrayUtility.zero_memory(answer.body)
+              raise VaultTimeoutError, "the time ran out"
+            end
+            return answer
           end
         end
 

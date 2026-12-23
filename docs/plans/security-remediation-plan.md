@@ -641,6 +641,42 @@ cap). Also the comment at `http_transport.rb:231-232`, which says `https_proxy` 
 **Done when:** a stalled head, an unterminated chunk-size line and a slow CONNECT reply each end within
 the deadline with bounded memory, in both readers.
 
+**Status (2026-12-23): done, not yet committed.** As built:
+- **`HkdfGuard::Cache::LimitedHttp`** (new, `hkdfguard-cache/lib/hkdfguard/cache/limited_http.rb`): the
+  Vault transport's `LimitedHttp`, `HeadLimit` and `Watchdog`, moved down. Both clients use it; the
+  Vault transport refers to it.
+- **L30.** `HeadLimit` became `LineLimit`. While the head is read, it keeps its budget. After the head,
+  any line read through `readuntil` (a chunk-size line, a trailer) is capped at `MAX_LINE_BYTES`
+  (64 KiB) for the life of the connection. The cap applies only while a line is read, since a body read
+  consumes the buffer as it goes.
+- **L31.** Net::HTTP reads the reply to CONNECT through a `BufferedIO` local to `connect`, before the
+  connection's `@socket` exists, so there is nothing to shut down.
+  - `LimitedHttp#connect` records the connecting thread, and `cut!` raises `DeadlinePassed` (a
+    `Timeout::Error`) into it.
+  - `Thread.handle_interrupt` lets the exception in only while Net::HTTP connects. One raised as
+    connecting ends is delivered before `connect` returns, where the new socket is closed, so it never
+    lands in the exchange.
+  - Both clients now start the watchdog before `http.start`.
+  - The CONNECT reply gets the deadline but not the head cap: that would mean patching
+    `Net::HTTP#connect`. With Vault's `request_timeout` 0 it is unbounded, as the Vault how-to now says.
+    The how-to also says `https_proxy` isn't read, and the transport's comment is corrected.
+- **L29.** `HttpsReader` uses `LimitedHttp`. Its `timeout` now bounds the whole attempt: connecting
+  (through a proxy too), TLS, the head and the body, with the head capped at 64 KiB. Before, it bounded
+  each step and then the body. An answer finished after the watchdog fired is wiped and failed, as in
+  the Vault transport. The failure message is now "the exchange took more than N seconds".
+  `HttpsReader.new` takes `clock:`, for tests.
+- **Tests.**
+  - `test/support/slow_peers.rb`: a proxy that trickles its CONNECT reply forever, and a server that
+    sends an endless line.
+  - `limited_http_test.rb`: the CONNECT deadline, the line and head caps, a deadline landing as
+    connecting ends, and `cut!` with no socket.
+  - `HttpsReader`: a trickled head, a trickling proxy, and a late answer.
+  - Vault transport: a trickling proxy, and an endless chunk-size line with no timeout.
+  - On the old code: the trickled head took past the timeout; both proxy tests hung until killed (past
+    30 and 40 s, against a 1 s timeout); the chunk-size line was buffered until EOF.
+- Checks: every gem is at 100% line and branch coverage, the full `rake test` passes (the timing tests
+  five runs in a row), and RuboCop is clean.
+
 ---
 
 ## Group 10 — Vault client input handling

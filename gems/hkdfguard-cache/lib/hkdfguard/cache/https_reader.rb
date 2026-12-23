@@ -64,19 +64,21 @@ module HkdfGuard
       TRANSIENT_STATUSES = [408, 429, 500, 502, 503, 504].freeze
       FAILURES = [SocketError, SystemCallError, IOError, OpenSSL::SSL::SSLError, Timeout::Error, Net::ProtocolError,
                   Net::HTTPBadResponse, Net::HTTPHeaderSyntaxError].freeze
-      private_constant :FAILURES
+      CLOCK = -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }
+      private_constant :FAILURES, :CLOCK
 
       attr_reader :base, :timeout, :retries, :retry_delay
 
       # base: the store's https address (scheme, host and port; a path is ignored). timeout: seconds
-      # each step of a request (connecting, TLS, writing, each read) may take, and the whole body's
-      # read. cert_store: an OpenSSL::X509::Store to verify the server against, nil for OpenSSL's
+      # one attempt may take, start to end: connecting (through a proxy too), TLS, writing, and reading
+      # the whole answer. cert_store: an OpenSSL::X509::Store to verify the server against, nil for OpenSSL's
       # default trust. user_agent: sent with every request. retries, retry_delay: for transient
       # failures (see HttpsReader); sleeper: called with the seconds to wait, Kernel#sleep unless given.
+      # clock: monotonic seconds, for tests.
       # Raises ArgumentError for an address that isn't https, or holds user info, a query or a
       # fragment, or for a timeout, retries or retry_delay out of range.
       def initialize(base, timeout: DEFAULT_TIMEOUT, cert_store: nil, user_agent: nil, retries: DEFAULT_RETRIES,
-                     retry_delay: DEFAULT_RETRY_DELAY, sleeper: nil)
+                     retry_delay: DEFAULT_RETRY_DELAY, sleeper: nil, clock: CLOCK)
         @base = parse(base)
         unless timeout.is_a?(Numeric) && timeout.positive? && timeout <= MAX_TIMEOUT
           raise ArgumentError, "The timeout must be more than zero and at most #{MAX_TIMEOUT} seconds."
@@ -97,6 +99,7 @@ module HkdfGuard
         @retries = retries
         @retry_delay = retry_delay
         @sleeper = sleeper || ->(seconds) { sleep(seconds) }
+        @clock = clock
       end
 
       # Sends GET path (an absolute path, escaped, with any query) with headers (names to values), and
@@ -137,7 +140,7 @@ module HkdfGuard
         headers.each { |name, value| request[name] = value }
         request["accept-encoding"] = "identity"
         request["user-agent"] = @user_agent if @user_agent
-        connection.start { |http| http.request(request) { |response| return read(response, read_limit) } }
+        exchange(connection, request, read_limit)
       rescue *FAILURES => e
         # The path holds the secret's name, so it is left out unless sensitive logging is on.
         shown = LoggedNames.shown? ? path.split("?", 2).first : ""
@@ -166,8 +169,33 @@ module HkdfGuard
         "'#{bare}' (its user info, query and fragment not shown)"
       end
 
+      # The whole exchange within the timeout - connecting (a proxy's reply to CONNECT included), the
+      # head, the body - with the head and every later line capped (LimitedHttp). An answer finished
+      # after the watchdog fired is discarded, wiped, as a timeout: Net::HTTP takes a cut connection
+      # for the end of what it was reading.
+      def exchange(http, request, read_limit)
+        watchdog = LimitedHttp::Watchdog.new(http, @clock.call + @timeout, @clock)
+        begin
+          http.start do
+            http.head_budget = LimitedHttp::MAX_HEAD_BYTES
+            http.request(request) do |response|
+              http.head_budget = nil
+              answer = read(response, read_limit)
+              watchdog.stop
+              ArrayUtility.zero_memory(answer.body) if watchdog.fired?
+              return answer unless watchdog.fired?
+            end
+          end
+        rescue StandardError
+          raise unless watchdog.fired?
+        ensure
+          watchdog.stop
+        end
+        raise Timeout::Error, "the exchange took more than #{@timeout} seconds"
+      end
+
       def connection
-        http = Net::HTTP.new(@base.hostname, @base.port)
+        http = LimitedHttp.new(@base.hostname, @base.port)
         http.use_ssl = true
         http.verify_mode = OpenSSL::SSL::VERIFY_PEER
         http.verify_hostname = true
@@ -181,12 +209,10 @@ module HkdfGuard
       def read(response, read_limit)
         declared = Integer(response["content-length"].to_s, 10, exception: false)
         too_long(read_limit) if declared && declared > read_limit
-        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + @timeout
         capacity = [declared || (16 * 1024), read_limit].min
         body = String.new(capacity: capacity, encoding: Encoding::BINARY)
         response.read_body do |chunk|
           body, capacity = append(body, capacity, chunk, read_limit)
-          raise Timeout::Error, "the body took more than #{@timeout} seconds" if past?(deadline)
         end
         answer = Response.new(response.code.to_i, response.message.to_s,
                               response.to_hash.transform_values { |v| v.join(", ") }, body)
@@ -215,8 +241,6 @@ module HkdfGuard
         ArrayUtility.zero_memory(chunk)
         [body, capacity]
       end
-
-      def past?(deadline) = Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
 
       def too_long(read_limit)
         raise InvalidDataError, "The response body is longer than #{read_limit} bytes."

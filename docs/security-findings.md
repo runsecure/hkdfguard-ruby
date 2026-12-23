@@ -82,9 +82,9 @@ other operating systems).
 | L26 | Low | Caches | Response-body wipe leaves a complete plaintext copy | ☑ |
 | L27 | Low | Native, TrustedFile | Wipes that run only on `StandardError` | ☑ |
 | L28 | Low | Native | Closed `NativeCryptoProvider` accepts new calls while one is in flight | ☑ |
-| L29 | Low | Caches | `HttpsReader` has no deadline or size limit before the body | ☐ |
-| L30 | Low | Vault client | Chunk-size line read without a cap | ☐ |
-| L31 | Low | Vault client | Proxy CONNECT reply has neither the deadline nor the head cap | ☐ |
+| L29 | Low | Caches | `HttpsReader` has no deadline or size limit before the body | ☑ |
+| L30 | Low | Vault client | Chunk-size line read without a cap | ☑ |
+| L31 | Low | Vault client | Proxy CONNECT reply has neither the deadline nor the head cap | ☑ |
 | L32 | Low | Vault client | Opaque redirect `Location` raises `NoMethodError` | ☐ |
 | L33 | Low | Vault client | Empty inner path segments accepted | ☐ |
 | L34 | Low | Vault client | Per-request `response_wrapping_ttl` not validated | ☐ |
