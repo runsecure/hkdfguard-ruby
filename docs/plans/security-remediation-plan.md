@@ -748,7 +748,7 @@ private key in the clear), L37 (strict `from_h` accepts one option under two spe
 PEM raises `CryptographicError`; `Marshal.dump` of a `LoadedCertificate` raises; two spellings of one
 option raise under strict; `loader_test.rb` passes on OpenSSL 3.0.13.
 
-**Status (2026-12-23): done, not yet committed.** As built:
+**Status (2026-12-23): done, committed in `b8d36b4`.** As built:
 - **PEM marker.** With a password configured, `pem_key` gives OpenSSL only the decoded body of the
   `ENCRYPTED PRIVATE KEY` block, never the file. `encrypted_der` requires "PRIVATE KEY" to appear in the
   file exactly twice, in that block's BEGIN and END lines. Any other key label is refused, however
@@ -811,6 +811,44 @@ message and the docs that only the current `ENV` is checked.
 
 **Done when:** the loader refuses to load with `DYLD_LIBRARY_PATH` set, on a real macOS run of the
 native tests.
+
+**Status (2026-12-23): done, not yet committed.** As built:
+- **Refused outright.** `DYLD_LIBRARY_PATH` is in `REFUSED_DYLD_VARIABLES`, so any non-empty value
+  refuses before anything else is checked (decision 6). This removes the window between the check and
+  `dlopen`, and with it the need to check each entry's owner and mode. The leaf-name check went with
+  it: `refuse_on_library_path`, `refuse_shadowed_dependencies`, `SHADOWABLE_LEAF_NAMES` and
+  `System#exist?`. `read_library` still parses the dependency load commands, which keeps its structural
+  checks, but the loader no longer uses the names. `DYLD_FALLBACK_LIBRARY_PATH` is still allowed: dyld
+  searches it only for an install name it can't find, and the library's dependencies are system
+  libraries named by absolute path.
+- **The environment dyld read.** `MacOs::System.read_initial_environment` reads the process's start-up
+  block with `sysctl(CTL_KERN, KERN_PROCARGS2, pid)`: argc, the executable path, padding, the
+  arguments, then the environment up to an empty entry. That is what exec left in memory, which `ENV`
+  changes don't touch. It is read when the gem is required (`STARTUP_ENVIRONMENT`), as on Linux, and
+  again at load if that failed. The loader's new `startup_environment` parses it the way the Linux
+  loader parses `/proc/self/environ`: nil refuses as unreadable, and a block that isn't NAME=value
+  entries refuses as overwritten. `refuse_shadowing(env, initial)` refuses a variable set in either.
+  The message for a start-up value says to start the process without it.
+- **Title changes, measured.** Ruby's `$0 =` zeroes the whole argument and environment area, even for
+  a 5-character title, leaving the first argument and nothing else. `environment_of` reports that as an
+  overwrite (`"\0"`, which the loader refuses) in two cases: when an argument after the first reads as
+  empty, or when there is a single argument and no environment, since that case can't be told from a
+  real empty environment. A process started with `env -i` and a script still loads. Checking for an
+  empty environment while `ENV` has entries was tried and dropped: macOS's frameworks set
+  `__CF_USER_TEXT_ENCODING` in-process, so it refused `env -i`. A real empty argument after the first
+  (`ruby x.rb ""`) is refused too, which fails closed.
+- **verify_loaded_image.** The message no longer blames `DYLD_LIBRARY_PATH`, which can't be set by
+  then; it says the image was substituted after it was verified.
+- **On real macOS** (this Mac, with the system install): with `DYLD_LIBRARY_PATH=/nonexistent`, the new
+  code refuses ("DYLD_LIBRARY_PATH was set when this process started …"), including after
+  `ENV.delete`. The old code loaded the library. Without it, the native integration tests load and pass.
+- Tests (`mac_os_loader_test.rb`): any `DYLD_LIBRARY_PATH` refused before loading; a variable set at
+  start but unset now refused; every refused variable, in either environment; the start-up block's
+  parsing; and, on macOS only, a child process that sees its start-up variable after `ENV.delete`. The
+  four leaf-name tests were removed with the code they tested.
+- Docs: the README's macOS loader line.
+- Checks: each new test fails on the old code. Every gem is at 100% line and branch coverage, the full
+  `rake test` passes, and RuboCop is clean.
 
 ---
 

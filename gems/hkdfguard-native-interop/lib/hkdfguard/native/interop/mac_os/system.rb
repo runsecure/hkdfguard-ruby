@@ -8,7 +8,7 @@ module HkdfGuard
       module MacOs
         # The macOS calls the loader makes. File status and identity come from Ruby's own lstat; ACLs,
         # code signatures and dladdr from the system libraries, opened by absolute path (after the
-        # loader has refused any DYLD_LIBRARY_PATH entry that could stand in for them).
+        # loader has refused a DYLD_LIBRARY_PATH that could stand in for them).
         # Thin bindings: the policy they feed is MacOs::Loader's, tested on every platform with a fake.
         # These run only on macOS, in the native integration tests, so no platform's coverage counts them.
         # :nocov:
@@ -44,7 +44,51 @@ module HkdfGuard
           def architecture = RbConfig::CONFIG["host_cpu"]
           def darwin_major = Etc.uname[:release].to_i
           def env(name) = ENV.fetch(name, nil)
-          def exist?(path) = File.exist?(path)
+
+          CTL_KERN = 1
+          KERN_PROCARGS2 = 49
+
+          # The environment this process was started with, as dyld read it: its NAME=value entries,
+          # each terminated by NUL, or nil when it can't be read. sysctl KERN_PROCARGS2 gives the
+          # process's start-up block - argc, the executable path, NUL padding, the argc arguments, then
+          # the environment up to an empty entry - from the strings exec left in its memory. ENV's
+          # changes don't reach them; Process.setproctitle and $0 = may overwrite them.
+          def self.read_initial_environment
+            sysctl = Fiddle::Function.new(Fiddle::Handle.new(LIB_SYSTEM)["sysctl"],
+                                          [P, U, P, P, P, Fiddle::TYPE_SIZE_T], I)
+            name = [CTL_KERN, KERN_PROCARGS2, Process.pid].pack("i3")
+            size = [0].pack("J")
+            return nil unless sysctl.call(name, 3, nil, size, nil, 0).zero?
+
+            block = "\0".b * size.unpack1("J")
+            return nil unless sysctl.call(name, 3, block, size, nil, 0).zero?
+
+            environment_of(block.byteslice(0, size.unpack1("J")))
+          rescue Fiddle::DLError
+            nil
+          end
+
+          # The environment entries of a KERN_PROCARGS2 block. Ruby's Process.setproctitle and $0 =
+          # zero the whole area the arguments and environment strings sit in, however short the new
+          # title, leaving the first argument and nothing after it. An argument after the first read as
+          # empty is that overwrite; so, as it can't be told apart, is a lone argument with no
+          # environment. Either gives "\0" - an empty entry, which the loader refuses as overwritten.
+          def self.environment_of(block)
+            return nil if block.bytesize < 4
+
+            argc = block.unpack1("l")
+            strings = block.byteslice(4..).split("\0", 2).last.to_s.sub(/\A\0+/, "").split("\0", -1)
+            return nil if argc.negative? || strings.size <= argc
+
+            entries = strings.drop(argc).take_while { !_1.empty? }
+            return "\0".b if strings.take(argc).drop(1).any?(&:empty?) || (argc < 2 && entries.empty?)
+
+            entries.map { "#{_1}\0" }.join.b
+          end
+          STARTUP_ENVIRONMENT = RUBY_PLATFORM.include?("darwin") ? read_initial_environment&.freeze : nil
+
+          # The block read when this file was required; if that failed, read now. nil when it can't be.
+          def initial_environment = STARTUP_ENVIRONMENT || self.class.read_initial_environment
           def euid = Process.euid
 
           # The account's home folder from the user database - not $HOME, which the caller controls.

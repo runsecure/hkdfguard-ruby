@@ -91,7 +91,7 @@ other operating systems).
 | L35 | Low | Certificates | Public-key PEM in the key file escapes as `ArgumentError` | ☑ |
 | L36 | Low | Certificates | `LoadedCertificate` marshals its private key in the clear | ☑ |
 | L37 | Low | Options | Strict `from_h` accepts one option under two spellings | ☑ |
-| L38 | Low | macOS loader | `DYLD_LIBRARY_PATH` checked by existence only | ☐ |
+| L38 | Low | macOS loader | `DYLD_LIBRARY_PATH` checked by existence only | ☑ |
 | L39 | Low | Release | `check_gems.rb` compares raw paths; name and platform unchecked | ☐ |
 | L40 | Low | Release | `--check-published` passes when no digest is listed | ☐ |
 | — | Low | Certificates | PEM-marker observation: encrypted-PEM check still bypassable | ☑ |

@@ -60,15 +60,16 @@ class MacOsLoaderTest < Minitest::Test
 
   # The OS as the loader sees it: a standard system install unless a test changes it.
   class FakeSystem
-    attr_accessor :architecture, :darwin_major, :environment, :existing, :euid, :home_directory, :probes,
-                  :statuses, :signatures, :revocation, :head, :loaded_image, :identity_changes, :identity_error
+    attr_accessor :architecture, :darwin_major, :environment, :initial_environment, :euid,
+                  :home_directory, :probes, :statuses, :signatures, :revocation, :head, :loaded_image,
+                  :identity_changes, :identity_error
     attr_reader :closed, :opened, :identity_calls
 
     def initialize
       @architecture = "arm64"
       @darwin_major = 27
       @environment = {}
-      @existing = []
+      @initial_environment = "HOME=#{HOME}\0PATH=/usr/bin:/bin\0"
       @euid = USER
       @home_directory = HOME
       @probes = { L::SYSTEM_PATH => 0 }
@@ -84,7 +85,6 @@ class MacOsLoaderTest < Minitest::Test
     end
 
     def env(name) = @environment[name]
-    def exist?(path) = @existing.include?(path)
     def probe(path) = @probes.fetch(path, L::ENOENT)
     def status(path) = @statuses.fetch(path)
     def read_head(_path, limit) = @head.byteslice(0, limit)
@@ -177,7 +177,7 @@ class MacOsLoaderTest < Minitest::Test
     @system.loaded_image = "/tmp/evil/libhkdfguard.dylib"
 
     refused("dyld loaded '/tmp/evil/libhkdfguard.dylib' in place of the verified '#{L::SYSTEM_PATH}' " \
-            "(DYLD_LIBRARY_PATH, most likely); it has been unloaded and the HkdfGuard native library was not " \
+            "after it was verified; it has been unloaded and the HkdfGuard native library was not " \
             "loaded.") { load }
 
     assert_equal [:handle], @system.closed
@@ -207,13 +207,25 @@ class MacOsLoaderTest < Minitest::Test
     refused(/\ADYLD_INSERT_LIBRARIES is set/) { load }
   end
 
-  def test_a_shadowed_dependency_is_refused
-    @system.head = self.class.mach_o(dependencies: ["/usr/lib/libz.1.dylib"])
-    @system.environment = { "DYLD_LIBRARY_PATH" => "/opt/lib" }
-    @system.existing = ["/opt/lib/libz.1.dylib"]
+  # L38: any DYLD_LIBRARY_PATH is refused, not only one holding a file of a known name today: a file
+  # planted there after the check, while the signature is verified, would be what dyld loads.
+  def test_any_dyld_library_path_is_refused_before_loading
+    @system.environment = { "DYLD_LIBRARY_PATH" => "/opt/empty" }
 
-    refused("'/opt/lib/libz.1.dylib' is on DYLD_LIBRARY_PATH and would be loaded in place of a library the " \
-            "HkdfGuard native library loads; refusing to load. Remove it from DYLD_LIBRARY_PATH.") { load }
+    refused(/\ADYLD_LIBRARY_PATH is set, so dyld may inject code/) { load }
+
+    assert_empty @system.opened
+  end
+
+  # L38: dyld reads its variables when the process starts; unsetting one in ENV later changes nothing.
+  def test_a_variable_set_when_the_process_started_is_refused_though_unset_now
+    @system.initial_environment = "HOME=#{HOME}\0DYLD_LIBRARY_PATH=/Users/shared/lib\0"
+
+    refused("DYLD_LIBRARY_PATH was set when this process started, so dyld may have injected code into it or " \
+            "substituted a library the HkdfGuard native library uses; refusing to load it. Start the process " \
+            "without DYLD_LIBRARY_PATH.") { load }
+
+    assert_empty @system.opened
   end
 
   # Platform
@@ -270,46 +282,44 @@ class MacOsLoaderTest < Minitest::Test
   # Shadowing
 
   def test_every_injecting_dyld_variable_is_refused
+    assert_includes L::REFUSED_DYLD_VARIABLES, "DYLD_LIBRARY_PATH"
     L::REFUSED_DYLD_VARIABLES.each do |name|
       refused("#{name} is set, so dyld may inject code into this process or substitute a library the HkdfGuard " \
               "native library uses; refusing to load it. Unset #{name}.") do
-        loader.refuse_shadowing({ name => "x" }.method(:[]), ->(_) { false })
+        loader.refuse_shadowing({ name => "x" }.method(:[]), {})
+      end
+      refused(/\A#{name} was set when this process started/) do
+        loader.refuse_shadowing({}.method(:[]), { name => "x" })
       end
     end
-    loader.refuse_shadowing({ "DYLD_INSERT_LIBRARIES" => "" }.method(:[]), ->(_) { false })
+    loader.refuse_shadowing({ "DYLD_INSERT_LIBRARIES" => "" }.method(:[]), { "DYLD_LIBRARY_PATH" => "" })
   end
 
-  def test_the_library_or_a_system_library_on_dyld_library_path_is_refused
-    env = { "DYLD_LIBRARY_PATH" => "::/opt/a/:/opt/b" }.method(:[])
-    refused(%r{\A'/opt/b/libhkdfguard.dylib' .* in place of the verified HkdfGuard native library;}) do
-      loader.refuse_shadowing(env, ->(path) { path == "/opt/b/libhkdfguard.dylib" })
+  def test_the_startup_environment_must_read_as_entries
+    assert_equal({ "A" => "1=2", "B" => "" }, loader.startup_environment("A=1=2\0B=\0".b))
+    assert_equal({}, loader.startup_environment(""))
+    refused(/\ACould not read the environment this process started with \(sysctl KERN_PROCARGS2\)/) do
+      loader.startup_environment(nil)
     end
-    refused(%r{\A'/opt/a/Security' .* in place of the system library the loader verifies}) do
-      loader.refuse_shadowing(env, ->(path) { path == "/opt/a/Security" })
+    ["A=1", "A=1\0\0", "=1\0", "no value\0"].each do |block|
+      refused(/\AThe environment this process started with \(sysctl KERN_PROCARGS2\) doesn't read as NAME=value/) do
+        loader.startup_environment(block)
+      end
     end
-    loader.refuse_shadowing(env, ->(_) { false })
   end
 
-  def test_shadowable_names_match_what_the_system_layer_binds
-    assert_equal %w[libhkdfguard.dylib libSystem.B.dylib CoreFoundation Security], L::SHADOWABLE_LEAF_NAMES
-    s = I::MacOs::System
+  # The real system call, on macOS: a child started with a variable set sees it in its startup
+  # environment after ENV has dropped it.
+  def test_the_system_reads_the_environment_the_process_started_with
+    skip "macOS only" unless RUBY_PLATFORM.include?("darwin")
 
-    bound = [s::LIB_SYSTEM, s::CORE_FOUNDATION, s::SECURITY].map { File.basename(_1) }
+    script = 'ENV.delete("HKDFGUARD_STARTUP_PROBE"); $stdout.write(HkdfGuard::Native::Interop::MacOs::System.' \
+             'read_initial_environment.split("\\0").grep(/\\AHKDFGUARD_STARTUP_PROBE=/).join)'
+    includes = $LOAD_PATH.flat_map { |directory| ["-I", directory] }
+    command = [RbConfig.ruby, *includes, "-rhkdfguard/native/interop", "-e", script]
+    output = IO.popen([{ "HKDFGUARD_STARTUP_PROBE" => "set at start" }, *command], &:read)
 
-    assert_equal L::SHADOWABLE_LEAF_NAMES.drop(1), bound
-  end
-
-  def test_dependencies_are_checked_by_leaf_name
-    head = self.class.mach_o(dependencies: ["/usr/lib/libz.1.dylib", "/usr/lib/libz.1.dylib", "libbare.dylib",
-                                            "/trailing/"])
-    env = { "DYLD_LIBRARY_PATH" => "/opt" }.method(:[])
-    seen = []
-    loader.refuse_shadowed_dependencies(head, env, ->(path) { (seen << path) && false })
-
-    assert_equal ["/opt/libz.1.dylib", "/opt/libbare.dylib"], seen
-    refused("The HkdfGuard native library's load commands can't be read; refusing to load it.") do
-      loader.refuse_shadowed_dependencies("junk".b, env, ->(_) { false })
-    end
+    assert_equal "HKDFGUARD_STARTUP_PROBE=set at start", output
   end
 
   # Version and Mach-O

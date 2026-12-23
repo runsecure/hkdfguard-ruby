@@ -8,14 +8,14 @@ module HkdfGuard
       module MacOs
         # Verifies and opens libhkdfguard.dylib. In order:
         # 1. Apple silicon, macOS 13 or later.
-        # 2. No DYLD_* variable that injects or substitutes code, and nothing on DYLD_LIBRARY_PATH
-        #    named like the library or the system libraries these checks use.
+        # 2. No DYLD_* variable that injects or substitutes code - DYLD_LIBRARY_PATH among them,
+        #    whatever it holds - in the environment the process started with (which dyld read; from
+        #    sysctl KERN_PROCARGS2, read when this gem is required) or the current one.
         # 3. The path: the system-wide install if present, else this account's. Nothing is searched.
         # 4. The file, and every folder above it, owned by root (or, for the per-user install, this
         #    user), writable by no one else - by permission bits or ACL entry - and no symbolic link.
         # 5. Signed by the HkdfGuard team's Developer ID (CODE_REQUIREMENT), its certificate unrevoked.
-        # 6. A thin arm64 image, version 0.9.4 or later, whose dependencies DYLD_LIBRARY_PATH can't
-        #    shadow.
+        # 6. A thin arm64 image, version 0.9.4 or later.
         # 7. Unchanged since step 3 (device, inode, size, times; its folder and the one above too).
         # 8. Opened; dyld must report the image it mapped is that path, which must still be unchanged
         #    and still validly signed - else it is closed again.
@@ -37,9 +37,12 @@ module HkdfGuard
           # Darwin 22 is macOS 13.
           MINIMUM_DARWIN_MAJOR = 22
           PROBE_EXPORT = "hkdfguard_wrap_dek"
-          REFUSED_DYLD_VARIABLES = %w[DYLD_INSERT_LIBRARIES DYLD_FRAMEWORK_PATH DYLD_VERSIONED_LIBRARY_PATH
-                                      DYLD_VERSIONED_FRAMEWORK_PATH DYLD_IMAGE_SUFFIX].freeze
-          SHADOWABLE_LEAF_NAMES = [FILE_NAME, "libSystem.B.dylib", "CoreFoundation", "Security"].freeze
+          # Refused whatever they hold. A DYLD_LIBRARY_PATH directory was once checked for files named
+          # like the library and its dependencies, but a file planted there after that check, while the
+          # signature is verified, would still be what dyld loads.
+          REFUSED_DYLD_VARIABLES = %w[DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH DYLD_FRAMEWORK_PATH
+                                      DYLD_VERSIONED_LIBRARY_PATH DYLD_VERSIONED_FRAMEWORK_PATH
+                                      DYLD_IMAGE_SUFFIX].freeze
           ENOENT = 2
           ENOTDIR = 20
 
@@ -62,7 +65,7 @@ module HkdfGuard
           # Verifies and opens the library: a LoadedLibrary.
           def load
             require_supported_platform(@system.architecture, @system.darwin_major)
-            refuse_shadowing(@system.method(:env), @system.method(:exist?))
+            refuse_shadowing(@system.method(:env), startup_environment(@system.initial_environment))
             path, system_wide = choose_path(@system.method(:probe), @system.home_directory)
             verified = snapshot(path)
             verify_location(path, @system.method(:status), system_wide ? [0] : [0, @system.euid])
@@ -70,7 +73,6 @@ module HkdfGuard
             RevocationPolicy.verify(path, @system.check_code_signature_revocation(path, CODE_REQUIREMENT))
             head = @system.read_head(path, VERSION_READ_LIMIT)
             verify_version(path, head)
-            refuse_shadowed_dependencies(head, @system.method(:env), @system.method(:exist?))
             verify_unchanged(verified, snapshot(path), loaded: false)
             handle = @system.open_library(path)
             begin
@@ -123,33 +125,43 @@ module HkdfGuard
                   "'#{user}' (this user); it is never loaded from anywhere else."
           end
 
-          def refuse_shadowing(env, exist)
+          # env: the current environment's lookup; initial: the startup environment, name to value.
+          def refuse_shadowing(env, initial)
             REFUSED_DYLD_VARIABLES.each do |name|
+              unless initial[name].to_s.empty?
+                raise SecurityCheckError,
+                      "#{name} was set when this process started, so dyld may have injected code into it or " \
+                      "substituted a library the HkdfGuard native library uses; refusing to load it. Start the " \
+                      "process without #{name}."
+              end
               next if env.call(name).to_s.empty?
 
               raise SecurityCheckError,
                     "#{name} is set, so dyld may inject code into this process or substitute a library the HkdfGuard " \
                     "native library uses; refusing to load it. Unset #{name}."
             end
-            refuse_on_library_path(env, exist, SHADOWABLE_LEAF_NAMES) do |leaf|
-              if leaf == FILE_NAME
-                "the verified HkdfGuard native library"
-              else
-                "the system library the loader verifies " \
-                  "the HkdfGuard native library with"
-              end
-            end
           end
 
-          def refuse_shadowed_dependencies(head, env, exist)
-            dependencies = self.class.read_library(head)&.last
-            if dependencies.nil?
+          # The environment the process started with, name to value, from its block of NAME=value
+          # entries, each terminated by NUL. Anything else - no block, an empty entry, an entry with no
+          # name - is what's left when the block was overwritten (Process.setproctitle, $0 =) or
+          # couldn't be read, and refuses.
+          def startup_environment(block)
+            if block.nil?
               raise SecurityCheckError,
-                    "The HkdfGuard native library's load commands can't be read; refusing to load it."
+                    "Could not read the environment this process started with (sysctl KERN_PROCARGS2), so the " \
+                    "variables dyld was given can't be checked; refusing to load the HkdfGuard native library."
             end
+            return {} if block.empty?
 
-            leaves = dependencies.map { |name| name[((name.rindex("/") || -1) + 1)..] }.reject(&:empty?).uniq
-            refuse_on_library_path(env, exist, leaves) { "a library the HkdfGuard native library loads" }
+            entries = block.b.split("\0", -1)
+            return entries[0..-2].to_h { _1.split("=", 2) } if entries.last.empty? && entries[0..-2].all?(/\A[^=]+=/)
+
+            raise SecurityCheckError,
+                  "The environment this process started with (sysctl KERN_PROCARGS2) doesn't read as NAME=value " \
+                  "entries; it was overwritten (by Process.setproctitle or $0 =, before the HkdfGuard gems were " \
+                  "required). Refusing to load the HkdfGuard native library: require it before changing the " \
+                  "process title."
           end
 
           def verify_version(path, head)
@@ -202,9 +214,8 @@ module HkdfGuard
             return if loaded == expected
 
             raise SecurityCheckError,
-                  "dyld loaded '#{loaded}' in place of the verified '#{expected}' (DYLD_LIBRARY_PATH, most likely); " \
-                  "it has " \
-                  "been unloaded and the HkdfGuard native library was not loaded."
+                  "dyld loaded '#{loaded}' in place of the verified '#{expected}' after it was verified; it has been " \
+                  "unloaded and the HkdfGuard native library was not loaded."
           end
 
           def verify_location(path, get_status, trusted_owners)
@@ -338,21 +349,6 @@ module HkdfGuard
                   "Could not tell whether the #{kind} HkdfGuard native library '#{path}' exists (lstat failed with " \
                   "errno " \
                   "#{errno}); refusing to guess or to fall back to another location."
-          end
-
-          def refuse_on_library_path(env, exist, leaves)
-            search_path = env.call("DYLD_LIBRARY_PATH").to_s
-            search_path.split(":").reject(&:empty?).each do |directory|
-              leaves.each do |leaf|
-                candidate = "#{directory.sub(%r{/+\z}, '')}/#{leaf}"
-                next unless exist.call(candidate)
-
-                raise SecurityCheckError,
-                      "'#{candidate}' is on DYLD_LIBRARY_PATH and would be loaded in place of #{yield leaf}; " \
-                      "refusing to " \
-                      "load. Remove it from DYLD_LIBRARY_PATH."
-              end
-            end
           end
 
           def shared_admin_directory?(path, owner_id, group_id)
