@@ -7,13 +7,14 @@
 | Commit reviewed | `1cf9eac` (code identical to `654fc5f`; only `Gemfile.lock` differs) |
 | Scope | All 19 gems under `gems/`, `.github/workflows`, `Rakefile`, `gemspec_helper.rb`, `scripts/`, `Gemfile.lock` |
 | Result | No critical or high findings. 5 medium, 25 low |
+| Second review | 2026-12-22, commit `10f125d`: see [Second review](#second-review-commit-10f125d). L1 and L12 reopened, 15 new low findings (L26–L40) |
 
 All file paths are relative to the repository root. Line numbers refer to the commit above; re-locate by
 the method or constant name if the file has changed since.
 
 ## How to use this document
 
-- Each finding has an ID (`M1`–`M5`, `L1`–`L25`), the location, the defect, the fix, and a test that should
+- Each finding has an ID (`M1`–`M5`, `L1`–`L25`; the second review added `L26`–`L40`), the location, the defect, the fix, and a test that should
   pass once it is fixed.
 - **Checked** says how far the finding was verified:
   - *read* — the defect was confirmed by reading the code at the lines given.
@@ -53,7 +54,7 @@ other operating systems).
 | M3 | Medium | Release | `push_gems.rb` accepts "already pushed" without comparing content | ☑ |
 | M4 | Medium | Vault client | Followed redirect sends the token to any HTTPS host | ☑ |
 | M5 | Medium | Linux loader | Executable's `DT_RPATH` is not checked | ☑ |
-| L1 | Low | Crypto core | `SecretBuffer#dup` shares freed memory | ☑ |
+| L1 | Low | Crypto core | `SecretBuffer#dup` shares freed memory | ☐ reopened |
 | L2 | Low | Crypto core | `PipelineDataProtector#encrypt` doesn't wipe on early failure | ☑ |
 | L3 | Low | Crypto core | `Plaintext.bytesize` makes an unwiped UTF-8 copy | ☑ |
 | L4 | Low | Crypto core | `InMemoryCryptoProvider.from_dek` is public | ☑ |
@@ -64,7 +65,7 @@ other operating systems).
 | L9 | Low | TrustedFile | A reader's exclusive lock blocks reads | ☑ |
 | L10 | Low | TrustedFile | Windows reader leaves unwiped copies | ☐ |
 | L11 | Low | Vault cache | Oversized response body not wiped | ☑ |
-| L12 | Low | Caches | Secret names in logged error messages | ☑ |
+| L12 | Low | Caches | Secret names in logged error messages | ☐ reopened |
 | L13 | Low | Azure cache | Non-object token response raises `TypeError` | ☑ |
 | L14 | Low | Vault client | Security switches read by truthiness | ☑ |
 | L15 | Low | Vault client | `request_timeout` not enforced on response headers | ☑ |
@@ -78,6 +79,22 @@ other operating systems).
 | L23 | Low | Release | Release workflow runs from the tagged commit's own copy | ☐ |
 | L24 | Low | Vault generator | Spec strings written raw into generated comments | ☑ |
 | L25 | Low | Release | Reproducibility proven in one environment only | ☑ |
+| L26 | Low | Caches | Response-body wipe leaves a complete plaintext copy | ☐ |
+| L27 | Low | Native, TrustedFile | Wipes that run only on `StandardError` | ☐ |
+| L28 | Low | Native | Closed `NativeCryptoProvider` accepts new calls while one is in flight | ☐ |
+| L29 | Low | Caches | `HttpsReader` has no deadline or size limit before the body | ☐ |
+| L30 | Low | Vault client | Chunk-size line read without a cap | ☐ |
+| L31 | Low | Vault client | Proxy CONNECT reply has neither the deadline nor the head cap | ☐ |
+| L32 | Low | Vault client | Opaque redirect `Location` raises `NoMethodError` | ☐ |
+| L33 | Low | Vault client | Empty inner path segments accepted | ☐ |
+| L34 | Low | Vault client | Per-request `response_wrapping_ttl` not validated | ☐ |
+| L35 | Low | Certificates | Public-key PEM in the key file escapes as `ArgumentError` | ☐ |
+| L36 | Low | Certificates | `LoadedCertificate` marshals its private key in the clear | ☐ |
+| L37 | Low | Options | Strict `from_h` accepts one option under two spellings | ☐ |
+| L38 | Low | macOS loader | `DYLD_LIBRARY_PATH` checked by existence only | ☐ |
+| L39 | Low | Release | `check_gems.rb` compares raw paths; name and platform unchecked | ☐ |
+| L40 | Low | Release | `--check-published` passes when no digest is listed | ☐ |
+| — | Low | Certificates | PEM-marker observation: encrypted-PEM check still bypassable | ☐ reopened |
 
 ---
 
@@ -462,6 +479,350 @@ Both in `gems/hkdfguard-options-certificate/lib/hkdfguard/options/certificate/`.
 
 ---
 
+## Second review (commit `10f125d`)
+
+| | |
+|---|---|
+| Review date | 2026-12-22 |
+| Commit reviewed | `10f125d` (the remediation commits `a40ed50`..`10f125d` on top of `285b461`) |
+| Scope | Same as the first review |
+| Result | No critical, high or medium findings. 2 earlier fixes and 1 observation fix incomplete (L1, L12, PEM marker). 15 new low findings (L26–L40), 7 nits |
+
+The other 25 remediated findings were re-read and attacked again, and hold: M1–M5, L2–L9, L11, L13–L22,
+L24 and L25. L15 and L16 are fixed as written; what they leave is recorded as L30, L31 and L33. L10 reads
+as fixed but has still never run on Windows, and L23 still depends on GitHub settings, so both stay open.
+
+**Checked** has two more values in this section:
+
+- *PoC (re-run)* — a reviewer's proof of concept reproduced it, and it was reproduced a second time
+  independently.
+- *PoC (reviewer)* — a reviewer's proof of concept reproduced it; the code path was then confirmed by
+  reading, but the script was not run again.
+
+As before, the scripts were temporary and are not in the repository.
+
+### Test run at this commit
+
+`bundle exec rake test` with the two service variables set, Ruby 3.4.13, OpenSSL 3.0.13, libhkdfguard
+0.9.4. Sixteen gems and the script tests pass. Three gems fail, none because of a finding below:
+
+- `hkdfguard-native` (7 errors) and `hkdfguard-native-interop` (4 failures): the native library returns
+  status -4 (`ProviderError`). The host's `/etc/hkdfguard/policy.toml` had been rewritten by
+  hkdfguard-java's provisioning script and names no `tpm.auth_groups` entry for the test service. Host
+  configuration, not code.
+- `hkdfguard-options-certificate` (1 failure):
+  `test_a_pfx_without_a_mac_is_refused_whatever_password_is_named`
+  (`gems/hkdfguard-options-certificate/test/loader_test.rb:214`) expects the M1 message "has no MAC". On
+  OpenSSL 3.0.13, `OpenSSL::PKCS12.new` refuses a MAC-less file given a non-empty password before
+  `Pkcs12Protection` runs, so the message is "mac verify failure". The file is refused either way. Make
+  the test accept both messages, or run `check_protected` on the bytes before `OpenSSL::PKCS12.new`.
+
+### Earlier fixes that are incomplete
+
+**L1 (reopened) — a refused `SecretBuffer#dup` still frees the original's memory**
+- **Where:** `gems/hkdfguard-abstractions/lib/hkdfguard/abstractions/secret_bytes.rb:96-99`
+  (`initialize_copy`), the finalizer at 73, `Release#call` at 51-57.
+- **Checked:** PoC (re-run).
+- **Defect:** Ruby copies instance variables and the finalizer onto the new object before it calls
+  `initialize_copy`. The half-made copy therefore carries the same `Release` when `TypeError` is raised.
+  When that copy is collected, `Release#call` zeroes and frees the original's allocation. The original's
+  `@pointer` is still set and `closed?` is false: `read` and `with_bytes` return freed heap, `write`,
+  `wipe` and `truncate` write into it. No `close` call is involved, and the caller was told the copy was
+  refused.
+- **Reach:** as L1: application code or a framework helper (`deep_dup`) that dups a buffer from
+  `decrypt_bytes`. The library never dups one.
+- **Fix:** in `initialize_copy`, before raising, call `ObjectSpace.undefine_finalizer(self)` and set
+  `@pointer = nil` and `@release = nil`. Or override `dup` and `clone` to raise before anything is
+  allocated.
+- **Test:** `buffer.dup` raises; after `GC.start`, the original still reads its own bytes. The existing
+  "dup raises" test passes with the defect present.
+
+**L12 (reopened) — secret names still reach logs and spans with sensitive logging off**
+- **Checked:** PoC (reviewer), with the sensitive-logging flag confirmed false.
+- **Where and defect:**
+  1. Vault transport failures, the commonest kind.
+     `gems/hkdfguard-integration-hashicorpvault/lib/hkdfguard/integration/hashicorp_vault/http_transport.rb:209`
+     and `:212` put `uri.path` in the `VaultTimeoutError` and `HttpRequestError` messages. They pass
+     through `HashiCorpVaultSecretCache#fetch`
+     (`gems/hkdfguard-cache-hashicorpvault/lib/hkdfguard/cache/hashicorp_vault.rb:134-137`) to
+     `Log.operation_failed` (`gems/hkdfguard-cache/lib/hkdfguard/cache/remote_secret_cache.rb:176`).
+     Logged: `hkdfguard.cache.populate failed. (…Vault request GET /v1/secret/data/payments/PROD-DB-ADMIN
+     timed out after 200ms.)`
+  2. `gems/hkdfguard-cache/lib/hkdfguard/cache/protected_cache.rb:40`: "An item with the name '…' has
+     already been added.", logged at line 63.
+  3. `FilePerSecretCache`, where the file name is the secret name: a `TrustedFile` refusal carries the
+     full path, and `in_span`
+     (`gems/hkdfguard-diagnostics/lib/hkdfguard/diagnostics/component_telemetry.rb:50-68`) records it as
+     the status of the decrypt and populate spans (`gems/hkdfguard-cache/lib/hkdfguard/cache/loaded_secrets.rb:26, 57`).
+     Span only; no logger.
+- **Fix:** in `HashiCorpVaultSecretCache#read`/`fetch`, rescue the status-less `HttpRequestError` and
+  `VaultTimeoutError` and re-raise through `LoggedNames.withhold(message, path)`, or have the transport
+  take a loggable path. Route the other two messages through `LoggedNames` as well.
+- **Test:** with sensitive logging off, a fetch from an unreachable Vault, a duplicate `add`, and an
+  untrusted secret file each produce a log line and span status that don't contain the secret's name.
+
+**PEM-marker observation (reopened) — the encrypted-PEM check is still bypassable**
+- **Where:** `gems/hkdfguard-options-certificate/lib/hkdfguard/options/certificate/loader.rb:16`
+  (`PRIVATE_KEY_LABEL`), 168-185 (`pem_key`, `encrypted_pem?`).
+- **Checked:** PoC (re-run).
+- **Defect:** the label regex is stricter than OpenSSL's PEM reader, and the whole file is then handed to
+  `OpenSSL::PKey.read`, which tries DER first and skips blocks it can't open. With a password configured,
+  each of these loads a plaintext key:
+  - a plaintext block whose label line is `-----BEGIN PRIVATE KEY----- ` (trailing space), beside an
+    `ENCRYPTED PRIVATE KEY` decoy, with the wrong password;
+  - a UTF-8 BOM before the plaintext block, plus a decoy;
+  - a raw DER plaintext key followed by a newline and a decoy.
+- **Reach:** a deliberately crafted key file in a trusted location. It defeats "a configured password
+  means the key on disk is encrypted", not an attacker boundary.
+- **Fix:** don't give OpenSSL the whole file. Require exactly one `ENCRYPTED PRIVATE KEY` block,
+  base64-decode it, and call `OpenSSL::PKey.read(der, password)` on that alone.
+- **Test:** each of the three files above raises `CryptographicError` when a password is configured.
+
+### New low findings
+
+#### Secret wiping
+
+**L26 — Response-body wipe leaves a complete plaintext copy**
+- **Where:** `gems/hkdfguard-cache/lib/hkdfguard/cache/secret_json_body.rb:205, 208` (`redact`:
+  `json.byteslice(...)`); `gems/hkdfguard-cache/lib/hkdfguard/cache/https_reader.rb:198`
+  (`body << chunk.b`); with `ArrayUtility.zero_memory`,
+  `gems/hkdfguard-abstractions/lib/hkdfguard/abstractions/secret_bytes.rb:15-23`. Not from the
+  remediation; the code predates it.
+- **Checked:** PoC (re-run) for the mechanism: after `byteslice` of a tail, or `.b`, `zero_memory` leaves
+  the other String holding every byte. PoC (reviewer) for the effect: a scan of a child process's memory
+  found one copy of the secret left after `capture` (Azure, AWS) and `extract` (Google) and after
+  `HttpsReader#append`, and none after `capture_keys` (Vault).
+- **Defect:** `zero_memory` calls `setbyte(0, 0)` first, which gives the String its own buffer when it
+  shares one, then zeroes that new buffer. A tail `byteslice` or `.b` makes the body share its buffer, so
+  the wipe zeroes a fresh copy and the original, secret included, is left for the garbage collector. The
+  "body is all zero" assertions pass regardless.
+- **Impact:** needs memory disclosure (core dump, swap). Net::HTTP and OpenSSL buffers hold the same
+  plaintext and are documented as out of reach, so exposure rises little; the documented control does
+  nothing on these paths.
+- **Fix:** in `redact`, copy the non-secret ranges without a Ruby substring:
+  `redacted.bytesplice(redacted.bytesize, 0, json, from, length)` or through `Fiddle::Pointer`. In
+  `append`, drop `.b`. Then search the other gems for `byteslice`, `[]`, `.b` or `dup` of a secret-bearing
+  String before `zero_memory`.
+- **Test:** hold a reference made by the same operation (or scan memory) and assert it is zero; asserting
+  on the body alone cannot detect this.
+
+**L27 — Wipes that run only on `StandardError`**
+- **Where:** `gems/hkdfguard-native-interop/lib/hkdfguard/native/interop/native_binding.rb:176-187`
+  (`call_out`); `gems/hkdfguard-native/lib/hkdfguard/native/native_crypto_provider_factory.rb:104-110`;
+  `gems/hkdfguard-securefile/lib/hkdfguard/secure_file/trusted_file.rb:61-64` (`read_contents`).
+- **Checked:** PoC (reviewer) for `call_out`; read for the other two.
+- **Defect:** `Timeout.timeout` in its default form unwinds with `Timeout::ExitException`, which is not a
+  `StandardError`; `Thread#kill`, `Interrupt` and `SystemExit` skip the rescue too. Arriving after the
+  native call has filled the buffer, they leave decrypted output neither wiped nor closed until the
+  finalizer runs. In the factory, a native ephemeral session stays open until idle eviction.
+- **Fix:** track hand-over and close in `ensure` (`ensure output.close unless handed_over`) in all three.
+- **Test:** a `Thread#kill` or default `Timeout.timeout` during the call leaves no unclosed output buffer.
+
+#### Lifecycle
+
+**L28 — A closed `NativeCryptoProvider` accepts new calls while one is in flight**
+- **Where:** `gems/hkdfguard-native/lib/hkdfguard/native/native_crypto_provider.rb:166-173` (`enter`),
+  `close` at 120-124.
+- **Checked:** PoC (reviewer); read.
+- **Defect:** `enter` tests only `@references.positive?`, never `@closed`. After `close`, any thread can
+  still enter while another call holds a reference. Under steady overlapping traffic the count never
+  reaches zero: the ephemeral key's native session is never released and its payload never wiped.
+  `DataEncryptionKey#encrypt` and `#decrypt` rely on the provider for this check, so a retired key keeps
+  encrypting. The class comment says later calls raise `ObjectDisposedError`.
+- **Fix:** `next false if @closed || !@references.positive?`.
+- **Test:** a call started after `close`, while another is blocked in flight, raises
+  `ObjectDisposedError`.
+
+#### HTTP limits
+
+**L29 — `HttpsReader` has no overall deadline or size limit before the body**
+- **Where:** `gems/hkdfguard-cache/lib/hkdfguard/cache/https_reader.rb:131-140, 162-169`.
+- **Checked:** read.
+- **Defect:** the whole-body deadline and `read_limit` start once Net::HTTP has parsed the status line
+  and headers. Before that only per-read timeouts apply, and Net::HTTP caps neither header line length
+  nor header count. A peer sending header bytes just inside `read_timeout` holds the fetch indefinitely
+  and grows memory; other lookups of that secret wait in `SharedFetch#wait`, which has no timeout. This
+  is L15 in the cache gems' reader.
+- **Reach:** a TLS-authenticated store endpoint, or the environment proxy during CONNECT, misbehaving.
+- **Fix:** one deadline for the whole exchange and a head cap, as the Vault transport now has
+  (`Watchdog`, `HeadLimit`).
+
+**L30 — Vault chunk-size line is read without a cap (left by L15)**
+- **Where:** `gems/hkdfguard-integration-hashicorpvault/lib/hkdfguard/integration/hashicorp_vault/http_transport.rb:268`
+  (`http.head_budget = nil`), 288-304 (`read`).
+- **Checked:** PoC (reviewer): `Transfer-Encoding: chunked` then 300 MiB with no newline,
+  `max_response_bytes: 1024`, `request_timeout: 4`; resident memory went from 38 to 341 MiB before
+  `VaultTimeoutError`.
+- **Defect:** once the head budget is off, Net::HTTP's `readline` for a chunk-size line buffers a line
+  with no LF whole. `read_limit` never sees it because no chunk is yielded. Only the watchdog bounds it,
+  and with `request_timeout = 0` nothing does.
+- **Fix:** keep a per-line cap in `HeadLimit#rbuf_fill` for the connection's whole life.
+
+**L31 — Vault proxy CONNECT reply has neither the deadline nor the head cap (left by L15)**
+- **Where:** same file: `http.start` at 207 connects before `exchange` creates the watchdog at 265;
+  `HeadLimit` is attached in `on_connect` (104), after CONNECT.
+- **Checked:** PoC (reviewer): with `request_timeout: 1`, a CONNECT reply sending one header every 0.3 s
+  held the request 12.7 s.
+- **Applies only when** `http_proxy` is set and Vault is not loopback. The proxy hop is plain HTTP, so
+  the attacker is the proxy or anyone between client and proxy.
+- **Fix:** bound the connect phase by the absolute deadline.
+- **Also:** the comment at lines 231-232 says `https_proxy` is honoured. On net-http 0.6.0 only
+  `http_proxy` and `no_proxy` are read.
+
+#### Vault client input handling
+
+All in `gems/hkdfguard-integration-hashicorpvault/lib/hkdfguard/integration/hashicorp_vault/`.
+
+**L32 — Opaque redirect `Location` raises `NoMethodError`**
+- **Where:** `vault_client_options.rb:82` (`uri.hostname.downcase`), called from `vault_client.rb:415`.
+- **Checked:** PoC (reviewer); read.
+- **Applies only when** `follow_redirects` is true.
+- **Defect:** `Location: https:evil.example` parses as an absolute URI with a nil host, passes the scheme
+  checks and reaches `nil.downcase`. Nothing is sent, but callers rescuing `HttpRequestError` see an
+  unrelated exception.
+- **Fix:** in `redirect_target`, fail with "could not read the redirect location" when
+  `location.host.to_s.empty?`.
+
+**L33 — Empty inner path segments still accepted (left by L16)**
+- **Where:** `vault_client.rb:260` (`escape_path_segment`).
+- **Checked:** PoC (reviewer), client side. Vault's handling of the path was not tested.
+- **Defect:** `"/"` becomes `%2F` and `"a//b"` becomes `a%2F%2Fb`; `secrets.kv_v2_read("/")` sends
+  `GET /v1/kv-v2/data/%2F`. The generic methods refuse these.
+- **Fix:** `raise if value.split("/", -1).any?(&:empty?)`.
+
+**L34 — Per-request `response_wrapping_ttl` is not validated**
+- **Where:** `vault_request_options.rb:68, 74` (`merge`); the client-level setter checks at
+  `vault_client.rb:128-131`.
+- **Checked:** PoC (reviewer); read.
+- **Defect:** a negative per-request TTL replaces the client's, and `create_request` then omits
+  `X-Vault-Wrap-TTL`: the response comes back unwrapped with no error. A non-numeric value raises
+  `NoMethodError`. It is the application's own value, so this matters when it is bound from configuration.
+- **Fix:** apply the setter's `Numeric` and `>= 0` check in `merge`.
+
+#### Certificates and options
+
+**L35 — A public-key PEM in the key file escapes as `ArgumentError`**
+- **Where:** `gems/hkdfguard-options-certificate/lib/hkdfguard/options/certificate/loader.rb:228-229`
+  (`with_key`).
+- **Checked:** PoC (reviewer).
+- **Defect:** `check_private_key` raises `ArgumentError: private key is needed` for a public-only key.
+  `load` documents `CryptographicError`, so callers rescuing `HkdfGuard::Error` miss it. Fails closed.
+- **Fix:** raise `CryptographicError` unless `key.private?`.
+
+**L36 — `LoadedCertificate` marshals its private key in the clear**
+- **Where:** `gems/hkdfguard-options-certificate/lib/hkdfguard/options/certificate/loaded_certificate.rb`.
+- **Checked:** PoC (reviewer): `Marshal.dump(loaded)` contained the EC private scalar.
+- **Defect:** `inspect` is redacted, but OpenSSL keys support `Marshal`, so the object can end up in a
+  cache, session or job payload.
+- **Fix:** define `marshal_dump` to raise `TypeError`.
+
+**L37 — Strict `from_h` accepts one option under two spellings**
+- **Where:** `gems/hkdfguard-options/lib/hkdfguard/options/hkdfguard_options.rb:92-102` (`each_known`).
+- **Checked:** PoC (reviewer).
+- **Defect:** `{"EphemeralKeyStorage" => "Native", "ephemeral_key_storage" => "Managed"}` with
+  `strict: true` gives Managed, and `validate` reports nothing. The same holds for a key file's `Path` and
+  `path`. Strict mode exists to stop a setting silently falling to the weaker default.
+- **Fix:** track the attributes already seen; raise on a repeat in strict mode and warn otherwise.
+
+#### macOS loader
+
+**L38 — `DYLD_LIBRARY_PATH` is checked by existence, at one instant, in the current `ENV`**
+- **Where:** `gems/hkdfguard-native-interop/lib/hkdfguard/native/interop/mac_os/loader.rb:343-356`
+  (`refuse_on_library_path`), called at 65 and 73; `mac_os/system.rb:46-47`.
+- **Checked:** read; nothing was run on macOS. That dyld applies `DYLD_LIBRARY_PATH` to an absolute-path
+  `dlopen` is from dyld's documentation and the loader's own message.
+- **Defect:**
+  - The check asks only whether `dir/leaf` exists. The directories' owner and mode are not checked,
+    unlike the Linux loader's `resolve_trusted` on each `LD_LIBRARY_PATH` entry.
+  - Between the check and the `dlopen` at line 75 lie two signature validations, one of which may use the
+    network. A file planted in that window is loaded, and its initialisers run before
+    `verify_loaded_image` (77) unloads it.
+  - Only the current `ENV` is read; dyld uses the values from process start. This is L7 on macOS.
+- **Reach:** a `DYLD_LIBRARY_PATH` directory another local user can write.
+- **Fix:** refuse a non-empty `DYLD_LIBRARY_PATH` unless each entry is absolute and every component
+  passes `verify_component`; or add it to `REFUSED_DYLD_VARIABLES`.
+
+#### Release scripts
+
+**L39 — `check_gems.rb` compares raw paths; name and platform unchecked (left by L20)**
+- **Where:** `scripts/check_gems.rb:124-133` (`check_files`), 56-62 (`shared_files`), 64-85 (`check_gem`).
+- **Checked:** PoC (reviewer) with gems built by `Gem::Package.build`; read.
+- **Defect:**
+  1. `check_files` accepts any path matching `start_with?("lib/hkdfguard/") && end_with?(".rb")` without
+     normalising. `lib/hkdfguard/../rubygems_plugin.rb` passes, and RubyGems extracts it as
+     `lib/rubygems_plugin.rb`, a plugin that runs on every `gem` command. `shared_files` compares raw
+     strings too, so `lib/hkdfguard/./x.rb` hides a collision.
+  2. Nothing compares `spec.name` with the name the file stands for, or checks the platform. A file named
+     `hkdfguard-options-0.9.4.gem` whose spec says another name and `x86_64-linux` passes.
+- **Reach:** a committed gemspec change, which is what this checker is there to catch.
+- **Fix:** refuse any path that isn't already clean (`path == Pathname(path).cleanpath.to_s`, no `..`,
+  not absolute) and key `shared_files` on the cleaned path; assert `spec.name` equals the expected name
+  and `spec.platform == Gem::Platform::RUBY`.
+- **Test:** a gem with each of the three defects is reported.
+
+**L40 — `--check-published` passes when RubyGems.org lists no comparable digest**
+- **Where:** `scripts/push_gems.rb:66-69` (`published_mismatch`); used at
+  `.github/workflows/release.yml:174-175`.
+- **Checked:** PoC (reviewer) with the API stubbed; read. Whether the versions API omits yanked versions
+  was not confirmed.
+- **Defect:** the pre-check treats a nil digest as "nothing published": a version absent from the list,
+  an entry with no `sha`, or one under another platform. The push path treats the same cases as failure.
+  If a version can't be re-pushed but isn't listed, the `github-release` job attests and publishes, and
+  the `rubygems` job then fails for good.
+- **Fix:** treat an entry matching the version number with no ruby-platform digest as a problem, and
+  check an endpoint that still answers for yanked versions, or document the limit.
+
+### Nits
+
+Not tracked individually.
+
+- `gems/hkdfguard-cryptoprovider-managed/lib/hkdfguard/crypto_provider/managed/aead_session.rb:34`:
+  `AeadSession.create` is still a public way to supply a DEK and a nonce source, against the comment the
+  L4 fix left. *Read.*
+- `gems/hkdfguard-options-certificate/lib/hkdfguard/options/certificate/validator.rb:51, 61-62`: a
+  `PKCS11:` URI in another case, or with a leading space, falls through to the generic message, which
+  quotes the whole URI and its `pin-value`. *PoC (reviewer).*
+- `gems/hkdfguard-cache/lib/hkdfguard/cache/https_reader.rb:149, 151`: a rejected base address is quoted
+  with its userinfo. `VaultHttp.api_base` redacts the same case. *Read.*
+- `gems/hkdfguard-securefile/lib/hkdfguard/secure_file/unix_system.rb:49-60`: an `Errno` from `flock`
+  leaves the descriptor open until GC and propagates as a raw `Errno`. *Read.*
+- `gems/hkdfguard-abstractions/lib/hkdfguard/abstractions/text.rb:23-31`: `strict_utf8` re-raises without
+  `cause: nil`, so the cause quotes the offending bytes of a name. *PoC (reviewer).*
+- `gems/hkdfguard-cache-azurekeyvault/lib/hkdfguard/cache/azure_key_vault/credentials.rb:116`:
+  `"expires_on": 1e400` from the CLI raises a raw `FloatDomainError`. Fails closed. *PoC (reviewer).*
+- `gems/hkdfguard-integration-hashicorpvault/lib/hkdfguard/integration/hashicorp_vault/vault_tls_options.rb:183`:
+  `OpenSSL::PKey.read(pem)` passes no passphrase, so an encrypted client key may prompt on a terminal.
+  *Suspected; not run.*
+
+### Second review: found sound
+
+Reported by the reviewers; not independently re-checked.
+
+- **Crypto core:** nonce, tag and budget handling; pooled cipher contexts after a tag failure; envelope
+  parsing on 13 edge cases; AAD binding; fork detection in a forked child for both algorithms.
+- **Linux loader:** against binaries compiled for the purpose on glibc 2.44, only the executable's
+  `DT_RPATH` affects resolution, and the loader refuses each unsafe form. 6,000 mutated ELF inputs gave a
+  clean result or `SecurityCheckError`. No forged `/proc/self/environ` block passed.
+- **Trusted files:** on ext4, named-user and named-group ACL entries outside the trust are refused,
+  masked entries pass, default ACLs are caught on the children.
+- **Vault client:** twelve redirect `Location` variants reached no second host. Header, trailer and body
+  stalls all end at the deadline. All 103 generated path expressions use only the two escape helpers.
+- **Configuration resolver:** unchanged since the first review; tokenizer linear on adversarial input;
+  no re-expansion at the default depth.
+- **Workflows:** attacker-influenced values reach `run:` through `env:` only; allowed signers come from
+  `origin/main`; the artifact checked is the artifact attested and pushed.
+
+### Second review: not covered
+
+- Windows and macOS code was again reviewed by reading only.
+- The native library itself; GitHub and RubyGems settings; whether action SHAs match their tags.
+- Multi-threaded races were assessed by reading and three PoCs, not by stress tests.
+- OpenSSL versions other than 3.0.13, in particular one that opens a MAC-less PKCS#12 with any password,
+  where `Pkcs12Protection` is the only guard.
+- Real cloud stores, a real Vault server and a real PKCS#11 provider.
+
+---
+
 ## Observations (not findings)
 
 - **Vault `unwrap`** doesn't check `creation_path` first, as Vault's guidance on detecting interception
@@ -474,7 +835,7 @@ Both in `gems/hkdfguard-options-certificate/lib/hkdfguard/options/certificate/`.
 - **`GoogleSecretManagerSecretCache::PROJECT`** accepts `..` as a project ID. Configuration only.
 - **A PEM key file** holding a plaintext key plus the literal text `-----BEGIN ENCRYPTED PRIVATE KEY-----`
   passes the encrypted-key check in `pem_key`. Needs deliberate crafting. *Fixed with M1 (remediation
-  group 1): the check now reads the blocks' labels.*
+  group 1): the check now reads the blocks' labels. Reopened by the second review: still bypassable.*
 - **`FlatConfiguration#fold`** uses full-Unicode `upcase` while the AAD folds ASCII only. Fails closed.
 - **Revocation** is soft-fail on macOS and Windows: only a definite revocation refuses. Documented.
 
