@@ -5,6 +5,9 @@ into six pieces of work. Each group touches one area of the code, so it can be o
 reviewer who knows that area. Groups are ordered by their most severe finding and by whether it applies
 in a default configuration.
 
+The second review (commit `10f125d`) reopened L1, L12 and the PEM-marker observation, and added 15 low
+findings (L26–L40) and 7 nits. Groups 7–13 cover those, numbered on from the first six, which are done.
+
 ## How every group is worked
 
 - **Test first.** Each finding has a "Test" line, or a fix that implies one. Write that test, see it fail
@@ -19,6 +22,9 @@ in a default configuration.
   the ports converge on the fixed behaviour rather than drifting apart.
 - **Tracking.** Tick the finding in the tracking table in the same pull request that fixes it, and add the
   fix's commit to the finding.
+- **Second-review findings checked by reading only** (L27 for the factory and `TrustedFile`, L29, L38),
+  and the parts a reviewer didn't run (L33 against a real Vault, L40's yanked-version behaviour, the
+  `vault_tls_options.rb` nit): confirm them, as above, before fixing.
 
 ## The groups
 
@@ -30,12 +36,24 @@ in a default configuration.
 | 4 | Vault client | M4, L14, L15, L16, L17, L24, error-message observation | `hkdfguard-integration-hashicorpvault` (and its generator) | M–L | — |
 | 5 | Native loader and trusted files | M5, L7, L8, L9, L10 | `hkdfguard-native-interop`, `hkdfguard-securefile` | L | — |
 | 6 | Crypto core and options | L1, L2, L3, L4, L5, L6 | `hkdfguard-abstractions`, `-cryptoprovider-managed`, `-dataencryptionkey`, `-native`, `-options` | M | — |
+| 7 | Secret wiping and lifecycle | L1 (reopened), L26, L27, L28; 2 nits | `hkdfguard-abstractions`, `-cache`, `-native`, `-native-interop`, `-securefile`, `-cryptoprovider-managed` | M | — |
+| 8 | Names and secrets in messages | L12 (reopened); 4 nits | `hkdfguard-cache`, `-cache-hashicorpvault`, `-cache-azurekeyvault`, `-integration-hashicorpvault`, `-diagnostics`, `-options-certificate`, `-abstractions` | M | — |
+| 9 | HTTP limits | L29, L30, L31 | `hkdfguard-cache`, `-integration-hashicorpvault` | M–L | — |
+| 10 | Vault client input handling | L32, L33, L34; 1 nit | `hkdfguard-integration-hashicorpvault` | S | — |
+| 11 | Certificates and options | PEM marker (reopened), L35, L36, L37, failing `loader_test.rb` test | `hkdfguard-options-certificate`, `-options` | S–M | — |
+| 12 | macOS loader | L38 | `hkdfguard-native-interop` | S, plus a macOS run | — |
+| 13 | Release scripts | L39, L40 | `scripts/` | S–M | the first release |
 
 S: about a day. M: two to three days. L: most of a week, with Linux and Windows testing.
 
 Suggested order: 1 and 2 first (M1 and M2 apply by default), with 3 alongside them, since it touches no
 library code and must be done before the first tag is pushed. Then 4, 5 and 6. Group 5's Windows item
 (L10) waits for the CI Windows runner, which is also the first run of that code at all.
+
+For the second review: 7 and 8 first. L1 lets code that never calls `close` read and write freed heap,
+L28 lets a retired key keep encrypting, and L12 applies with default settings. Run 13 alongside them,
+since, like 3, it touches no library code and must be done before the first tag. Then 9, 11, 10 and 12.
+Group 12 waits for a macOS run, as L10 waits for Windows.
 
 ---
 
@@ -445,6 +463,222 @@ forked child raises.
 
 ---
 
+## Group 7 — Secret wiping and lifecycle
+
+**Findings:** L1 reopened (a refused `SecretBuffer#dup` still frees the original's memory), L26
+(response-body wipe leaves a complete plaintext copy), L27 (wipes that run only on `StandardError`), L28
+(a closed `NativeCryptoProvider` accepts new calls while one is in flight). Nits: `AeadSession.create` is
+still a public way to supply a DEK and nonce source; an `Errno` from `flock` in `unix_system.rb` leaves
+the descriptor open and propagates raw.
+
+**Approach:**
+- L1: in `initialize_copy`, before raising, `ObjectSpace.undefine_finalizer(self)` and set `@pointer` and
+  `@release` to nil, so the half-made copy owns nothing. The test must `GC.start` after the refused `dup`
+  and then read the original. The existing "dup raises" test passes with the defect present.
+- L26: `zero_memory` can't reach a buffer another String shares, so fix the call sites.
+  - `SecretJsonBody.redact`: append the non-secret ranges with `bytesplice` (or through
+    `Fiddle::Pointer`), not `byteslice`.
+  - `HttpsReader#append`: drop `.b` and append the chunk itself.
+  - Search every gem for `byteslice`, `[]`, `.b` or `dup` of a secret-bearing String before
+    `zero_memory`, and fix or list each one.
+  - Tests hold a reference made by the same operation and assert it's zeroed. A test on the body alone
+    can't detect this.
+- L27: in `NativeBinding#call_out`, the native provider factory and `TrustedFile#read_contents`, track
+  hand-over and close in `ensure` (`ensure output.close unless handed_over`). Test with `Thread#kill` and
+  a default `Timeout.timeout` during the call.
+- L28: `enter` refuses when `@closed` too (`next false if @closed || !@references.positive?`). Test a
+  call that starts after `close` while another is blocked in flight.
+- Nits: make `AeadSession.create` private (tests use `send`, as for L4). In `unix_system.rb`, close the
+  descriptor when `flock` raises and wrap the `Errno` in the library's error.
+
+**Done when:** each finding's test passes, and the search for L26's pattern is recorded in the findings
+document with its result.
+
+**Status (2026-12-22): L1, L27, L28, both nits and L26's two named sites done, not yet committed. The
+L26 sweep found six more sites, not yet fixed.** As built:
+- **L1.** `SecretBuffer#dup` and `#clone` are overridden to raise before Ruby allocates a copy.
+  `initialize_copy` stays as a backstop for `Kernel#dup` bound past them: it undefines the copy's
+  finalizer and clears its `@pointer`, `@release` and `@lock` before raising. The new test makes 200
+  refused copies, runs `GC.start`, and reads the original. On the old code it read freed heap.
+- **L28.** `enter` refuses when `@closed`. Tested by a call made from inside an in-flight call after
+  `close`. On the old code it reached the native library.
+- **L27.** `NativeBinding#call_out`, `create_native_ephemeral` and `TrustedFile#read_contents` close or
+  wipe in `ensure` unless the result is handed over. `complete` no longer closes the output itself. The
+  same change was made at three other sites that used the pattern: `AeadSession.create`,
+  `PipelineDataProtector#setup` and `HttpsReader#read`. Tested with `Thread#kill`, and for `call_out`
+  also with a default `Timeout.timeout`.
+- **L26.** `SecretJsonBody.redact` builds the redacted body with `bytesplice` straight from the body, in
+  the body's encoding. `HttpsReader#append` appends the chunk itself, relabelled in place when it isn't
+  binary, not `chunk.b`. The tests use a new `test/support/heap_scan.rb`, which turns the collector off,
+  runs the code, and counts the heap objects (hidden shared roots included) that still hold a random
+  secret. `test/support/fakes.rb`'s `FakeKey#decrypt` now wipes its `cipher.update` output, which it
+  had left for the scan to find.
+  - What the scan showed: a tail substring shares the body only when the tail is too long to embed. So
+    the old `redact` leaked only when the secret value was followed by more than a few dozen bytes.
+- **Nits.** `AeadSession.create` is a `private_class_method`; `InMemoryCryptoProvider` and
+  `PipelineDataProtector` call it with `send`. `UnixSystem#open` closes the file whenever it doesn't
+  return it locked. An `Errno` from `flock` becomes `IOError` "Could not lock '…' (errno N)."
+- Checks: each new test fails on the old code. Every gem is at 100% line and branch coverage, and
+  RuboCop is clean.
+
+**The L26 sweep.** Every `zero_memory` call site was audited, and the suspect ones verified by script on
+Ruby 3.4.13. The embed limit is 615 bytes, so 32-byte keys and ordinary Vault tokens are never shared.
+Wiping both Strings doesn't help: both point at a hidden root that neither wipe reaches. Defects found,
+not yet fixed:
+
+| Site | Shares through | Fix |
+|---|---|---|
+| `vault_client.rb:217` | `io.read.to_s.b` | `io.read(nil, String.new(encoding: Encoding::BINARY))` |
+| `vault_client.rb:247` | `JSON.generate(body).b` (secret write payloads) | `force_encoding` in place |
+| `vault_json.rb:45` | `JSON.parse(body)` leaves the body shared (json 3.3.1) | No copy-based fix. Zero the shared buffer through Fiddle *before* `setbyte`, as an opt-in `zero_memory(s, shared: true)` for buffers the library built |
+| `http_transport.rb:297, 323` | `chunk.byteslice(0, wanted)` with `wanted` ≥ the chunk | Use the chunk itself when it fits |
+| Resolver `:82`, reader `:88`, via `Text.utf8_of` | `text.b` on the caller's String | `force_encoding` in place and restore, as `Plaintext.consume_string` does |
+| Resolver `:204` | Tail `byteslice` of a secret value (PEMs) | Copy straight into the `SecretBuffer` through Fiddle, as `json_scanner.rb:191` does |
+| `vault_tls_options.rb:201` | `pem.b` on a private-key PEM | `[pem].pack("a*")` |
+| `tokens.rb:46` and `VaultHttp.valid_token?` | `bytes.dup`, `token.b`: only tokens over 615 bytes | Check the bytes in place; `SecretBuffer.from(bytes, keep_source: true)` |
+
+Also seen, outside `zero_memory`: `=~` and `scan` share too, so `loader.rb:183` (`pem.scan` on a private
+key) and Azure `credentials.rb:192` (`JSON.parse` of a token response) leave unwiped copies. Neither
+site wipes today.
+
+---
+
+## Group 8 — Names and secrets in messages
+
+**Findings:** L12 reopened (secret names still reach logs and spans with sensitive logging off: Vault
+transport errors, `ProtectedCache`'s duplicate-name message, `FilePerSecretCache` paths in span status).
+Nits: a `PKCS11:` URI in another case or with a leading space is quoted whole, `pin-value` included
+(`validator.rb`); `HttpsReader` quotes a rejected base address with its userinfo; `strict_utf8`
+re-raises without `cause: nil`, so the cause quotes a name's bytes; `"expires_on": 1e400` from the Azure
+CLI raises a raw `FloatDomainError`.
+
+**Approach:**
+- Vault transport: in `HashiCorpVaultSecretCache#read`/`fetch`, rescue the status-less
+  `HttpRequestError` and `VaultTimeoutError` and re-raise through `LoggedNames.withhold(message, path)`,
+  with `cause: nil`. The transport itself keeps the path, since a direct Vault client user wants it.
+- `ProtectedCache` duplicate add, and `TrustedFile` refusals under `FilePerSecretCache`: route the
+  messages through `LoggedNames`. For the span, `in_span` records the withheld message, not the raw one.
+- PKCS11 nit: treat this as a fix, not a nit, since it quotes a PIN. Match the `pkcs11:` scheme
+  case-insensitively after stripping, and never quote the URI in the generic message.
+- `HttpsReader` base address: redact userinfo as `VaultHttp.api_base` does.
+- `strict_utf8`: raise with `cause: nil`, as L3's conversion error does.
+- Azure `expires_on`: refuse a non-finite value with the library's error. It already fails closed.
+
+**Done when:** with sensitive logging off, a fetch from an unreachable Vault, a duplicate `add` and an
+untrusted secret file each produce a log line and span status without the secret's name; a mixed-case
+`PKCS11:` URI with a `pin-value` produces a message without it.
+
+---
+
+## Group 9 — HTTP limits
+
+**Findings:** L29 (`HttpsReader` has no overall deadline or size limit before the body), L30 (Vault
+chunk-size line read without a cap), L31 (Vault proxy CONNECT reply has neither the deadline nor the head
+cap). Also the comment at `http_transport.rb:231-232`, which says `https_proxy` is honoured; net-http
+0.6.0 reads only `http_proxy` and `no_proxy`.
+
+**Approach:**
+- Move `Watchdog` and `HeadLimit` from `http_transport.rb` into `hkdfguard-cache`.
+  `hkdfguard-integration-hashicorpvault` already depends on it, so both readers share one
+  implementation.
+- L29: `HttpsReader` starts the watchdog before the request is sent and applies the head cap from the
+  first read, so one deadline covers the whole exchange.
+- L30: keep a per-line cap in `HeadLimit#rbuf_fill` for the life of the connection, not only the head,
+  so a chunk-size line is bounded. With `request_timeout = 0` the cap is then the only bound, so the
+  test uses that setting.
+- L31: start the deadline before `http.start`, so CONNECT is inside it, and attach `HeadLimit` before
+  CONNECT. Test with the reviewer's slow proxy: one header every 0.3 s against `request_timeout: 1`.
+- Correct the `https_proxy` comment, and say in the Vault how-to which variables are read.
+
+**Done when:** a stalled head, an unterminated chunk-size line and a slow CONNECT reply each end within
+the deadline with bounded memory, in both readers.
+
+---
+
+## Group 10 — Vault client input handling
+
+All in `gems/hkdfguard-integration-hashicorpvault/lib/hkdfguard/integration/hashicorp_vault/`.
+
+**Findings:** L32 (opaque redirect `Location` raises `NoMethodError`), L33 (empty inner path segments
+accepted), L34 (per-request `response_wrapping_ttl` not validated). Nit: `vault_tls_options.rb:183`
+passes no passphrase to `OpenSSL::PKey.read`, so an encrypted client key may prompt on a terminal.
+
+**Approach:**
+- L32: `redirect_target` fails with "could not read the redirect location" when
+  `location.host.to_s.empty?`.
+- L33: `escape_path_segment` raises when `value.split("/", -1).any?(&:empty?)`. Check the generated
+  methods' tests for a segment that legitimately contains `/`.
+- L34: `VaultRequestOptions#merge` applies the client setter's check (`Numeric`, `>= 0`).
+- Nit: first confirm the prompt happens. If it does, pass an explicit passphrase (the configured one, or
+  an empty one so OpenSSL fails rather than prompts).
+
+**Done when:** `Location: https:evil.example` raises `HttpRequestError`; `kv_v2_read("/")` and `"a//b"`
+raise before sending; a negative per-request TTL raises.
+
+---
+
+## Group 11 — Certificates and options
+
+**Findings:** the PEM-marker observation reopened (the encrypted-PEM check is still bypassable), L35
+(public-key PEM in the key file escapes as `ArgumentError`), L36 (`LoadedCertificate` marshals its
+private key in the clear), L37 (strict `from_h` accepts one option under two spellings). Also the failing
+`test_a_pfx_without_a_mac_is_refused_whatever_password_is_named` (`loader_test.rb:214`) on OpenSSL 3.0.13.
+
+**Approach:**
+- PEM marker: don't give OpenSSL the whole file. Require exactly one `ENCRYPTED PRIVATE KEY` block,
+  base64-decode it, and call `OpenSSL::PKey.read(der, password)` on that alone. Test the three files
+  from the finding: trailing space on the label, a UTF-8 BOM, and raw DER before a decoy.
+- L35: raise `CryptographicError` in `with_key` unless `key.private?`.
+- L36: `LoadedCertificate#marshal_dump` raises `TypeError`. Per decision 9, `SecretBuffer`, `Plaintext`
+  and the providers refuse `Marshal` too.
+- L37: `each_known` tracks the attributes already seen. A second spelling raises in strict mode and
+  warns otherwise, as decision 3 does for unknown keys.
+- Failing test: run `Loader#check_protected` on the bytes before `OpenSSL::PKCS12.new`. The message is
+  then "has no MAC" on every OpenSSL, and the check no longer depends on OpenSSL's behaviour, which on
+  some versions opens a MAC-less file with any password. Today it runs only when the store has a key
+  (`loader.rb:120`), which isn't known before parsing. So either `Pkcs12Protection` learns to tell a
+  key-bearing file from the ASN.1, or a certificate-only file without a MAC is refused too. Decide which
+  when the test is written.
+
+**Done when:** each crafted PEM raises `CryptographicError` with a password configured; a public-key
+PEM raises `CryptographicError`; `Marshal.dump` of a `LoadedCertificate` raises; two spellings of one
+option raise under strict; `loader_test.rb` passes on OpenSSL 3.0.13.
+
+---
+
+## Group 12 — macOS loader
+
+**Findings:** L38 (`DYLD_LIBRARY_PATH` checked by existence, at one instant, in the current `ENV`).
+
+**Approach:** add `DYLD_LIBRARY_PATH` to `REFUSED_DYLD_VARIABLES` and refuse any non-empty value (see
+decision 6). That removes the window between the check and `dlopen`, and makes owner and mode checks
+unnecessary. Read the value dyld started with, not only `ENV`, as L7 does on Linux, or say in the
+message and the docs that only the current `ENV` is checked.
+
+**Done when:** the loader refuses to load with `DYLD_LIBRARY_PATH` set, on a real macOS run of the
+native tests.
+
+---
+
+## Group 13 — Release scripts
+
+**Findings:** L39 (`check_gems.rb` compares raw paths; name and platform unchecked), L40
+(`--check-published` passes when no digest is listed). L23 (release workflow runs from the tagged
+commit's own copy) is still open and depends on GitHub settings.
+
+**Approach:**
+- L39: `check_files` refuses any path that isn't already clean (`path == Pathname(path).cleanpath.to_s`,
+  no `..`, not absolute). `shared_files` keys on the cleaned path. `check_gem` asserts `spec.name`
+  equals the name the file stands for and `spec.platform == Gem::Platform::RUBY`. Test with three gems
+  built by `Gem::Package.build`, one per defect.
+- L40: `published_mismatch` treats a listed version with no ruby-platform digest as a problem, as the
+  push path does (see decision 7). Confirm first whether the versions API omits yanked versions.
+
+**Done when:** each malformed gem is reported, and `--check-published` fails for a version that is
+listed without a ruby-platform digest.
+
+---
+
 ## Decisions
 
 All five recommendations were adopted on 2026-12-22.
@@ -457,6 +691,15 @@ All five recommendations were adopted on 2026-12-22.
 | 4 | L6: refuse in a forked child, or restart rotation | Refuse |
 | 5 | L12: may Ruby's error messages drop names that .NET's keep? | Yes, if .NET keeps them, and file upstream |
 
+Second review: all four recommendations were adopted on 2026-12-22.
+
+| # | Decision | Adopted |
+|---|---|---|
+| 6 | L38: refuse any non-empty `DYLD_LIBRARY_PATH`, or check each entry's owner and mode | Refuse: simpler, and closes the window between check and `dlopen` |
+| 7 | L40: treat a listed version with no ruby-platform digest as a failure, or document the limit | Failure |
+| 8 | L37: a second spelling raises in strict mode and warns otherwise | Yes, as decision 3 |
+| 9 | L36: refuse `Marshal` for `LoadedCertificate` only, or also `SecretBuffer`, `Plaintext` and the providers | All of them, in group 11 |
+
 ## Upstream follow-ups
 
 File these against hkdfguard-dotnet and hkdfguard-python once each Ruby fix lands, since the behaviour is
@@ -465,6 +708,10 @@ messages): .NET does log them, since `OperationFailed` takes the exception and i
 in the message (for example `AzureKeyVaultSecretCache.cs:132`). Also check whether M1's protection check applies to .NET's
 `X509CertificateLoader.LoadPkcs12`, which pairs the key with its certificate but may still accept an
 unprotected file.
+
+From the second review, check whether these apply to the other ports before filing: L28 (a closed
+provider admitting calls while one is in flight), L37 (one option under two spellings, which .NET's
+case-insensitive binder may resolve differently), and the PEM-marker bypass if .NET reads the whole file.
 
 ## Outside this plan
 
@@ -476,3 +723,8 @@ unprotected file.
   CI run and a macOS run of the native tests are reviews in themselves. The pinned root hash and SID
   constants, dependency vulnerability scanning (add `bundle audit` to CI in group 3), and threaded stress
   tests are separate work.
+- The second review's failures in `hkdfguard-native` and `hkdfguard-native-interop` (status -4): the
+  host's `/etc/hkdfguard/policy.toml` names no `tpm.auth_groups` entry for the test service. Host
+  configuration, not code.
+- The second review's "Not covered" list adds: the native library itself, whether action SHAs match
+  their tags, OpenSSL versions other than 3.0.13, and real cloud stores, Vault and PKCS#11 providers.

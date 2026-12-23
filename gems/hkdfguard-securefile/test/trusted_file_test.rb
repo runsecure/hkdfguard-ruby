@@ -26,6 +26,22 @@ class TrustedFileTest < Minitest::Test
     assert_equal 11, io.pos
   end
 
+  # L27 (second review): a kill once the file's bytes are read, which isn't a StandardError, still
+  # wipes the read buffer.
+  def test_a_kill_after_the_read_wipes_the_buffer
+    filled = nil
+    io = Object.new
+    io.define_singleton_method(:read) do |_length, buffer|
+      buffer << "secret"
+      filled = buffer
+      Thread.current.kill
+    end
+
+    Thread.new { TF.read_contents(io, "/s", 10) }.join
+
+    assert_equal "\0" * 6, filled
+  end
+
   def test_the_parser_sees_the_contents_in_a_buffer_closed_afterwards
     seen = nil
     result = contents("secret", 10) do |buffer|
@@ -171,6 +187,24 @@ class TrustedFileTest < Minitest::Test
       assert_raises(IOError) { system.open(path, "held.txt") }
     end
     assert_equal SF::UnixSystem::LOCK_ATTEMPTS - 1, sleeps.size
+  end
+
+  # Second-review nit: an error from flock closes the file and is reported as an IOError.
+  def test_a_lock_error_closes_the_file
+    unix_system_only
+    path = write("nolock.txt", "x")
+    opened = nil
+    real_new = File.method(:new)
+    File.stub(:new, lambda do |*args|
+      opened = real_new.call(*args)
+      opened.define_singleton_method(:flock) { |_| raise Errno::ENOLCK }
+      opened
+    end) do
+      error = assert_raises(IOError) { SF::UnixSystem.new.open(path, "nolock.txt") }
+
+      assert_equal "Could not lock 'nolock.txt' (errno #{Errno::ENOLCK::Errno}).", error.message
+    end
+    assert_predicate opened, :closed?
   end
 
   def test_open_maps_errors

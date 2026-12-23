@@ -31,7 +31,7 @@ module HkdfGuard
         def initialize(algorithm, dek, budget, logger: nil, nonce_source: AeadSession::RANDOM_NONCE)
           @algorithm = Abstractions::AeadAlgorithm.coerce(algorithm)
           @budget = budget
-          @session = AeadSession.create(@algorithm, dek, budget, logger: logger, nonce_source: nonce_source)
+          @session = AeadSession.send(:create, @algorithm, dek, budget, logger: logger, nonce_source: nonce_source)
         end
         private_class_method :new
 

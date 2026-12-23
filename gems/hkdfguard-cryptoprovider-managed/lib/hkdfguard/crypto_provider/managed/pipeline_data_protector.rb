@@ -142,9 +142,10 @@ module HkdfGuard
           raise ArgumentError, "The key must be a HkdfGuard::SecretBuffer." unless dek.is_a?(SecretBuffer)
 
           setup_with(format_provider, key_version, dek, algorithm, budget, nonce_source)
-        rescue StandardError
-          dek.close if dek.is_a?(SecretBuffer)
-          raise
+        ensure
+          # However setup unwinds (Timeout's default exception and Thread#kill aren't StandardErrors),
+          # a DEK not taken into a working protector is wiped.
+          dek.close if @dek.nil? && dek.is_a?(SecretBuffer)
         end
 
         def setup_with(format_provider, key_version, dek, algorithm, budget, nonce_source)
@@ -154,7 +155,7 @@ module HkdfGuard
           # The session takes a copy - keeping it for AES-256-GCM, deriving K_chacha from it and
           # closing it for ChaCha20-Poly1305 - so the DEK itself is kept for delivery.
           session_key = dek.with_bytes { |bytes| SecretBuffer.from(bytes) }
-          @session = AeadSession.create(algorithm, session_key, budget, nonce_source: nonce_source)
+          @session = AeadSession.send(:create, algorithm, session_key, budget, nonce_source: nonce_source)
           @format_provider = format_provider
           @key_version = key_version
           @dek = dek

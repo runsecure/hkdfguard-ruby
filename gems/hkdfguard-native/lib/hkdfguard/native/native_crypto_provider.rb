@@ -163,9 +163,11 @@ module HkdfGuard
               "#{expected} a value of #{size} bytes takes."
       end
 
+      # Refused once closed, even while another call still holds a reference: otherwise steady
+      # overlapping calls would keep a closed provider working, and its session open, indefinitely.
       def enter
         @gate.synchronize do
-          next false unless @references.positive?
+          next false if @closed || !@references.positive?
 
           @references += 1
           true

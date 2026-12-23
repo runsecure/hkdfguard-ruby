@@ -198,14 +198,20 @@ module HkdfGuard
       private_class_method :hand_over
 
       # The body with each secret value's token (its quotes included) replaced by "".
+      #
+      # The kept ranges are copied straight from json with bytesplice, never through a substring: a
+      # byteslice running to json's end shares json's buffer (or, for a short body, copies all of
+      # it), so wiping json afterwards would zero only a copy and leave the secret in the other.
+      # redacted takes json's encoding so the two are always compatible; every offset is at a quote
+      # or an end, so on a character boundary.
       def redact(json, secrets)
-        redacted = String.new(capacity: json.bytesize, encoding: Encoding::BINARY)
+        redacted = String.new(capacity: json.bytesize, encoding: json.encoding)
         from = 0
         secrets.each do |start, stop|
-          redacted << json.byteslice(from, start - from) << '""'
+          redacted.bytesplice(redacted.bytesize, 0, json, from, start - from) << '""'
           from = stop
         end
-        redacted << json.byteslice(from, json.bytesize - from)
+        redacted.bytesplice(redacted.bytesize, 0, json, from, json.bytesize - from)
         redacted.force_encoding(Encoding::UTF_8)
       end
       private_class_method :redact

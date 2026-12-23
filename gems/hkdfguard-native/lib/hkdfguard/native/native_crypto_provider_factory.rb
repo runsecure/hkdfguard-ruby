@@ -101,12 +101,15 @@ module HkdfGuard
 
         payload = SecretBuffer.from(result.output)
         provider = NativeCryptoProvider.for_wrapped_key(@native, service_name, payload, algorithm, @logger)
+        opened = false
         begin
           provider.open
+          opened = true
           provider
-        rescue StandardError
-          provider.close # releases the session the probe may have opened, and wipes the payload
-          raise
+        ensure
+          # Releases the session the probe may have opened, and wipes the payload, however open
+          # unwinds: Timeout's default exception and Thread#kill aren't StandardErrors.
+          provider.close unless opened
         end
       end
 

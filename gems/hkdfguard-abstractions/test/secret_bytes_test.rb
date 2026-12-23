@@ -47,6 +47,34 @@ class SecretBufferTest < Minitest::Test
     buffer&.close
   end
 
+  # L1 (second review): Ruby copies the instance variables and the finalizer before initialize_copy
+  # runs, so a refused copy that kept them freed the original's memory when it was collected.
+  def test_a_refused_copy_leaves_the_original_its_memory
+    buffer = HkdfGuard::SecretBuffer.from(+("s" * 64))
+    attempt_copies(buffer, :dup)
+    attempt_copies(buffer, :clone)
+    attempt_copies(buffer, :kernel_dup)
+    attempt_copies(buffer, :kernel_clone)
+    3.times { GC.start(full_mark: true, immediate_sweep: true) }
+
+    assert_equal "s" * 64, buffer.read
+    refute_predicate buffer, :closed?
+  ensure
+    buffer&.close
+  end
+
+  def test_kernel_dup_bound_past_the_override_is_refused_too
+    buffer = HkdfGuard::SecretBuffer.from(+"secret")
+    %i[dup clone].each do |copy|
+      error = assert_raises(TypeError) { Kernel.instance_method(copy).bind_call(buffer) }
+
+      assert_match(/\AA SecretBuffer can't be copied/, error.message)
+    end
+    assert_equal "secret", buffer.read
+  ensure
+    buffer&.close
+  end
+
   def test_close_waits_for_a_read_in_progress
     buffer = HkdfGuard::SecretBuffer.from(+"secret")
     inside = Queue.new
@@ -182,5 +210,21 @@ class SecretBufferTest < Minitest::Test
     empty = release.new(Fiddle::Pointer.malloc(1), 0)
     empty.call
     empty.call
+  end
+
+  private
+
+  # Many refused copies, made in a frame that returns, so none stays on the stack for GC to keep.
+  def attempt_copies(buffer, how)
+    50.times do
+      case how
+      when :kernel_dup then Kernel.instance_method(:dup).bind_call(buffer)
+      when :kernel_clone then Kernel.instance_method(:clone).bind_call(buffer)
+      else buffer.public_send(how)
+      end
+    rescue TypeError
+      nil
+    end
+    nil
   end
 end

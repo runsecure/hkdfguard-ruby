@@ -30,16 +30,20 @@ module HkdfGuard
         # A session for algorithm over dek (a SecretBuffer this call takes: an AES-256-GCM session
         # keeps it; a ChaCha20-Poly1305 session derives K_chacha from it and closes it). Raises
         # ArgumentError for an empty, all-zero or wrongly sized DEK, or an unknown algorithm; dek is
-        # closed either way.
+        # closed either way, however the call unwinds.
+        #
+        # Private, as InMemoryCryptoProvider.from_dek is: a caller-chosen DEK or nonce source is never
+        # part of the public API. InMemoryCryptoProvider and PipelineDataProtector reach it with send.
         def self.create(algorithm, dek, budget, logger: nil, nonce_source: RANDOM_NONCE)
+          session = nil
           algorithm = Abstractions::AeadAlgorithm.coerce(algorithm)
           check_key(dek)
           key = algorithm == Abstractions::AeadAlgorithm::CHACHA20_POLY1305 ? derive_chacha_key(dek) : dek
-          new(algorithm, key, budget, logger, nonce_source)
-        rescue StandardError
-          dek.close if dek.is_a?(SecretBuffer)
-          raise
+          session = new(algorithm, key, budget, logger, nonce_source)
+        ensure
+          dek.close if session.nil? && dek.is_a?(SecretBuffer)
         end
+        private_class_method :create
 
         def self.check_key(dek)
           raise ArgumentError, "The key must be a HkdfGuard::SecretBuffer." unless dek.is_a?(SecretBuffer)

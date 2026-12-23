@@ -92,10 +92,21 @@ module HkdfGuard
       ArrayUtility.zero_memory(bytes)
     end
 
-    # dup and clone: refused (see the class comment).
+    COPY_REFUSED = "A SecretBuffer can't be copied: it has one owner, and a copy would share its memory. " \
+                   "Use SecretBuffer.from(buffer.read) for a second buffer of the same bytes."
+    private_constant :COPY_REFUSED
+
+    # dup and clone: refused (see the class comment), before Ruby allocates a copy.
+    def dup = raise(TypeError, COPY_REFUSED)
+    def clone(freeze: nil) = raise(TypeError, COPY_REFUSED) # rubocop:disable Lint/UnusedMethodArgument
+
+    # Reached only by Kernel's own dup or clone, bound past the two above. Ruby has already copied the
+    # instance variables and the finalizer onto the copy, so detach both before refusing: otherwise
+    # collecting the half-made copy would free the original's memory under it.
     def initialize_copy(_source)
-      raise TypeError, "A SecretBuffer can't be copied: it has one owner, and a copy would share its memory. " \
-                       "Use SecretBuffer.from(buffer.read) for a second buffer of the same bytes."
+      ObjectSpace.undefine_finalizer(self)
+      @pointer = @release = @lock = nil
+      raise TypeError, COPY_REFUSED
     end
 
     def closed? = @pointer.nil?

@@ -54,7 +54,7 @@ other operating systems).
 | M3 | Medium | Release | `push_gems.rb` accepts "already pushed" without comparing content | ☑ |
 | M4 | Medium | Vault client | Followed redirect sends the token to any HTTPS host | ☑ |
 | M5 | Medium | Linux loader | Executable's `DT_RPATH` is not checked | ☑ |
-| L1 | Low | Crypto core | `SecretBuffer#dup` shares freed memory | ☐ reopened |
+| L1 | Low | Crypto core | `SecretBuffer#dup` shares freed memory | ☑ |
 | L2 | Low | Crypto core | `PipelineDataProtector#encrypt` doesn't wipe on early failure | ☑ |
 | L3 | Low | Crypto core | `Plaintext.bytesize` makes an unwiped UTF-8 copy | ☑ |
 | L4 | Low | Crypto core | `InMemoryCryptoProvider.from_dek` is public | ☑ |
@@ -79,9 +79,9 @@ other operating systems).
 | L23 | Low | Release | Release workflow runs from the tagged commit's own copy | ☐ |
 | L24 | Low | Vault generator | Spec strings written raw into generated comments | ☑ |
 | L25 | Low | Release | Reproducibility proven in one environment only | ☑ |
-| L26 | Low | Caches | Response-body wipe leaves a complete plaintext copy | ☐ |
-| L27 | Low | Native, TrustedFile | Wipes that run only on `StandardError` | ☐ |
-| L28 | Low | Native | Closed `NativeCryptoProvider` accepts new calls while one is in flight | ☐ |
+| L26 | Low | Caches | Response-body wipe leaves a complete plaintext copy | ☐ partly: 2 named sites fixed, 6 more found |
+| L27 | Low | Native, TrustedFile | Wipes that run only on `StandardError` | ☑ |
+| L28 | Low | Native | Closed `NativeCryptoProvider` accepts new calls while one is in flight | ☑ |
 | L29 | Low | Caches | `HttpsReader` has no deadline or size limit before the body | ☐ |
 | L30 | Low | Vault client | Chunk-size line read without a cap | ☐ |
 | L31 | Low | Vault client | Proxy CONNECT reply has neither the deadline nor the head cap | ☐ |

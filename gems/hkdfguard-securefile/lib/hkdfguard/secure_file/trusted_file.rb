@@ -43,14 +43,20 @@ module HkdfGuard
       end
 
       # Reads at most one byte past max_bytes from io, refusing a longer file; then as #read returns or
-      # yields. The read buffer is wiped on every path but the one that returns it.
+      # yields. The read buffer is wiped on every path but the one that returns it, in ensure rather
+      # than a rescue: Timeout's default exception and Thread#kill aren't StandardErrors.
       def read_contents(io, path, max_bytes)
         buffer = String.new(capacity: max_bytes + 1, encoding: Encoding::BINARY)
+        returned = false
         io.read(max_bytes + 1, buffer)
         if buffer.bytesize > max_bytes
           raise InvalidDataError, "'#{path}' is larger than #{max_bytes} bytes, the most it may be."
         end
-        return buffer unless block_given?
+
+        unless block_given?
+          returned = true
+          return buffer
+        end
 
         contents = SecretBuffer.from(buffer)
         begin
@@ -58,9 +64,8 @@ module HkdfGuard
         ensure
           contents.close
         end
-      rescue StandardError
-        ArrayUtility.zero_memory(buffer)
-        raise
+      ensure
+        ArrayUtility.zero_memory(buffer) unless returned
       end
 
       # Opens path for reading once the platform's checks have passed.

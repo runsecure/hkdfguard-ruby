@@ -6,7 +6,21 @@ class AeadSessionTest < Minitest::Test
   include ManagedTest
 
   def session(algorithm = AES, budget: M::EncryptionBudget.new, logger: nil, dek: ManagedTest.dek)
-    M::AeadSession.create(algorithm, dek, budget, logger: logger)
+    M::AeadSession.send(:create, algorithm, dek, budget, logger: logger)
+  end
+
+  def test_create_is_private
+    assert_raises(NoMethodError) { M::AeadSession.create(AES, ManagedTest.dek, M::EncryptionBudget.new) }
+  end
+
+  # L27 pattern (second review): a kill while the session is made still closes the DEK.
+  def test_a_kill_during_create_closes_the_dek
+    dek = ManagedTest.dek
+    M::AeadSession.stub(:new, ->(*) { Thread.current.kill }) do
+      Thread.new { session(AES, dek: dek) }.join
+    end
+
+    assert_predicate dek, :closed?
   end
 
   def test_create_refuses_bad_keys_and_closes_them
@@ -67,7 +81,7 @@ class AeadSessionTest < Minitest::Test
   end
 
   def test_a_bad_nonce_source_fails
-    s = M::AeadSession.create(AES, ManagedTest.dek, M::EncryptionBudget.new, nonce_source: ->(_size) { "short" })
+    s = M::AeadSession.send(:create, AES, ManagedTest.dek, M::EncryptionBudget.new, nonce_source: ->(_size) { "short" })
 
     assert_raises(HkdfGuard::CryptographicError) { s.seal("x".b, "") }
   ensure

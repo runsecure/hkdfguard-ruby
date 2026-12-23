@@ -123,6 +123,15 @@ class NativeCryptoProviderFactoryTest < Minitest::Test
     assert_equal 1, @native.released.size
   end
 
+  # L27 (second review): a kill during the probe, which isn't a StandardError, still releases the key.
+  def test_a_probe_killed_midway_releases_the_new_key
+    @native.answer(:encrypt_wrapped, -> { Thread.current.kill })
+
+    Thread.new { @factory.create_native_ephemeral(SERVICE, CHACHA) }.join
+
+    assert_equal 1, @native.released.size
+  end
+
   def test_create_ephemeral_is_managed
     logger = HkdfGuardTest::RecordingLogger.new
     provider = factory(@native, logger: logger).create_ephemeral(:aes_256_gcm)

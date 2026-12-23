@@ -43,7 +43,10 @@ module HkdfGuardTest
       cipher.auth_tag = sealed.byteslice(-16, 16)
       cipher.auth_data = aad.b
       body = sealed.byteslice(12, sealed.bytesize - 28)
-      plaintext = (body.empty? ? "".b : cipher.update(body)) + cipher.final
+      # The update's output is wiped too, so a heap scan (HeapScan) sees only the library's copies.
+      updated = body.empty? ? "".b : cipher.update(body)
+      plaintext = updated + cipher.final
+      HkdfGuard::ArrayUtility.zero_memory(updated)
       HkdfGuard::SecretBuffer.from(plaintext)
     rescue OpenSSL::Cipher::CipherError
       raise HkdfGuard::AuthenticationTagMismatchError, "The tag doesn't match."

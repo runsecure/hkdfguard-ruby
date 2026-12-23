@@ -173,24 +173,24 @@ module HkdfGuard
 
         # Runs the call with an output of capacity bytes and its in/out length, and holds the native
         # side to its contract.
+        # output is closed in ensure, not a rescue, unless it is handed over: Timeout's default
+        # exception, Thread#kill and Interrupt aren't StandardErrors, and may arrive once the native
+        # side has written the plaintext.
         def call_out(capacity, function, secret:)
           output = SecretBuffer.new(capacity)
+          result = nil
           begin
             length = Fiddle::Pointer.malloc(4, Fiddle::RUBY_FREE)
             length[0, 4] = [capacity].pack("l")
             status = yield output.pointer, length
-            complete(status, length[0, 4].unpack1("l"), output, capacity, function, secret)
-          rescue StandardError
-            output.close
-            raise
+            result = complete(status, length[0, 4].unpack1("l"), output, capacity, function, secret)
+          ensure
+            output.close unless result&.output.equal?(output)
           end
         end
 
         def complete(status, written, output, capacity, function, secret)
-          unless status == NativeStatus::OK
-            output.close
-            return Result.new(status: status, output: nil)
-          end
+          return Result.new(status: status, output: nil) unless status == NativeStatus::OK
           if written.negative? || written > capacity
             raise CryptographicError,
                   "#{function} reported #{written} bytes written into a #{capacity}-byte buffer; the result was " \
@@ -200,9 +200,7 @@ module HkdfGuard
           output.truncate(written)
           return Result.new(status: status, output: output) if secret
 
-          text = output.read
-          output.close
-          Result.new(status: status, output: text)
+          Result.new(status: status, output: output.read)
         end
 
         # Yields each string as a NUL-terminated UTF-8 C string in unmovable memory.

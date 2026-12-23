@@ -45,15 +45,18 @@ module HkdfGuard
       # Opens resolved - a path UnixChecks resolved, holding no symbolic link - for reading, with a
       # shared lock: while another process holds an exclusive one (writing it), it is tried again
       # LOCK_ATTEMPTS times, LOCK_INTERVAL apart, then refused; while it is held no one can take an
-      # exclusive lock. path names the file in errors.
+      # exclusive lock. path names the file in errors. The file is closed on every path that doesn't
+      # return it locked.
       def open(resolved, path)
         file = File.new(resolved, File::RDONLY | File::NOFOLLOW | File::BINARY)
-        LOCK_ATTEMPTS.times do |attempt|
-          return file if file.flock(File::LOCK_SH | File::LOCK_NB)
-
-          @sleeper.call(LOCK_INTERVAL) if attempt < LOCK_ATTEMPTS - 1
+        locked = false
+        begin
+          locked = lock_shared(file, path)
+        ensure
+          file.close unless locked
         end
-        file.close
+        return file if locked
+
         raise IOError, "The process cannot access the file '#{path}' because it is being used by another process."
       rescue Errno::ENOENT, Errno::ENOTDIR
         raise FileNotFoundError.new("Could not find file '#{path}'.", path: path)
@@ -62,6 +65,18 @@ module HkdfGuard
       end
 
       private
+
+      # True once file holds a shared lock; false when an exclusive one outlasted every attempt.
+      def lock_shared(file, path)
+        LOCK_ATTEMPTS.times do |attempt|
+          return true if file.flock(File::LOCK_SH | File::LOCK_NB)
+
+          @sleeper.call(LOCK_INTERVAL) if attempt < LOCK_ATTEMPTS - 1
+        end
+        false
+      rescue SystemCallError => e
+        raise IOError, "Could not lock '#{path}' (errno #{e.errno})."
+      end
 
       # The extended ACL's write grants, nil where none are read. On Linux a named entry can only
       # write when the mask, which the group bits show, has write; without it nothing is read.

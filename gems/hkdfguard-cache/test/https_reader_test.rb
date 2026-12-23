@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require_relative "../../../test/support/heap_scan"
 
 class HttpsReaderTest < Minitest::Test
   Reader = HkdfGuard::Cache::HttpsReader
@@ -50,6 +51,25 @@ class HttpsReaderTest < Minitest::Test
     server = fake.on("GET", "/big") { [200, {}, body] }
 
     assert_equal body, reader(server).get("/big", {}, read_limit: 200_000).body
+  end
+
+  # L26 (second review): a chunk is appended without a copy that shares its buffer, so wiping the
+  # chunk and then the body leaves no copy of the secret, binary chunk or not.
+  def test_appending_leaves_no_copy_of_the_secret
+    reader = Reader.new("https://store.example", retries: 0)
+    [Encoding::BINARY, Encoding::UTF_8].each do |encoding|
+      secret = HkdfGuardTest::HeapScan.secret
+      left = HkdfGuardTest::HeapScan.copies_left(secret) do
+        chunk = (+'{"value":"' << secret << %(","id":"#{'x' * 5_000}"})).force_encoding(encoding)
+        HkdfGuard::ArrayUtility.zero_memory(secret)
+        body, = reader.send(:append, String.new(capacity: 16, encoding: Encoding::BINARY), 16, chunk, 100_000)
+
+        assert_equal "\0" * chunk.bytesize, chunk
+        HkdfGuard::ArrayUtility.zero_memory(body)
+      end
+
+      assert_equal 0, left, "copies of the secret left from a #{encoding} chunk"
+    end
   end
 
   def test_a_body_without_a_length_is_read_and_bounded

@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "timeout"
 require_relative "test_helper"
 
 class NativeBindingTest < Minitest::Test
@@ -80,6 +81,29 @@ class NativeBindingTest < Minitest::Test
       end
       assert_equal "hkdfguard_encrypt reported #{count} bytes written into a 45-byte buffer; the result was discarded.",
                    error.message
+    end
+  end
+
+  # L27 (second review): an unwind that isn't a StandardError, arriving after the native side has
+  # written the plaintext, still closes the output buffer.
+  def test_a_kill_or_timeout_after_the_call_closes_the_output
+    {
+      kill: ->(run) { Thread.new { run.call { Thread.current.kill } }.join },
+      timeout: ->(run) { assert_raises(Timeout::Error) { Timeout.timeout(0.05) { run.call { sleep 5 } } } }
+    }.each do |how, interrupt|
+      library = FakeLibrary.new(decrypt: ->(*, out, len) { CArgs.write(out, len, "hello") })
+      binding = library.native_binding
+      outputs = []
+      interrupt.call(lambda do |&interruption|
+        binding.define_singleton_method(:complete) do |_status, _written, output, *|
+          outputs << output
+          interruption.call
+        end
+        binding.decrypt("svc", "/keys/k", :aes_256_gcm, "", "V" * 44)
+      end)
+
+      assert_equal 1, outputs.size, how
+      assert_predicate outputs.first, :closed?, "#{how}: the output buffer is closed"
     end
   end
 

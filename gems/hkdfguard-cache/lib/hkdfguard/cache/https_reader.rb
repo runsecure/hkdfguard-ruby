@@ -175,11 +175,12 @@ module HkdfGuard
           body, capacity = append(body, capacity, chunk, read_limit)
           raise Timeout::Error, "the body took more than #{@timeout} seconds" if past?(deadline)
         end
-        Response.new(response.code.to_i, response.message.to_s, response.to_hash.transform_values { |v| v.join(", ") },
-                     body)
-      rescue StandardError
-        ArrayUtility.zero_memory(body) if body
-        raise
+        answer = Response.new(response.code.to_i, response.message.to_s,
+                              response.to_hash.transform_values { |v| v.join(", ") }, body)
+      ensure
+        # Wiped however the read unwinds: Timeout's default exception and Thread#kill aren't
+        # StandardErrors.
+        ArrayUtility.zero_memory(body) if body && answer.nil?
       end
 
       # Appends chunk (then wiped) to body, in place while it fits in capacity, else in a buffer twice
@@ -195,7 +196,9 @@ module HkdfGuard
           ArrayUtility.zero_memory(body)
           body = grown
         end
-        body << chunk.b
+        # Not chunk.b: that shares chunk's buffer, so the wipe below would zero only a copy. Net::HTTP
+        # hands over binary chunks; a chunk in another encoding is relabelled in place.
+        body << (chunk.encoding == Encoding::BINARY ? chunk : chunk.force_encoding(Encoding::BINARY))
         ArrayUtility.zero_memory(chunk)
         [body, capacity]
       end

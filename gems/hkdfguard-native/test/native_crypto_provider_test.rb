@@ -78,6 +78,26 @@ class NativeCryptoProviderTest < Minitest::Test
     assert_equal ["payload-1"], @native.released
   end
 
+  # L28 (second review): a call that starts after close is refused even while another is in flight.
+  def test_a_call_after_close_is_refused_while_another_is_in_flight
+    provider = wrapped
+    calls = 0
+    @native.answer(:encrypt_wrapped, lambda do
+      calls += 1
+      provider.close
+      plaintext = HkdfGuardTest.bytes("later") if calls == 1
+
+      assert_raises(HkdfGuard::ObjectDisposedError) { provider.decrypt("A" * 44) }
+      assert_raises(HkdfGuard::ObjectDisposedError) { provider.encrypt(plaintext) } if calls == 1
+      assert_equal "\0" * 5, plaintext if calls == 1
+      I::Result.new(status: S::OK, output: "A" * 44)
+    end)
+
+    assert_equal "A" * 44, provider.encrypt(+"hello")
+    assert_equal 1, calls
+    assert_equal ["payload-1"], @native.released
+  end
+
   def test_plaintext_past_the_native_maximum_is_refused
     plaintext = HkdfGuardTest.bytes("x")
     HkdfGuard::Plaintext.stub(:bytesize, I::HkdfGuardNative::AEAD_MAX_PLAINTEXT_LENGTH + 1) do

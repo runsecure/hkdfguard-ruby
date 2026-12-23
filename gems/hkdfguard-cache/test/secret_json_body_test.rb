@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require_relative "../../../test/support/heap_scan"
 require "json"
 
 class SecretJsonBodyTest < Minitest::Test
@@ -46,6 +47,25 @@ class SecretJsonBodyTest < Minitest::Test
 
     assert_equal "\0" * 18, body
     assert_equal Encoding::UTF_8, body.encoding
+  end
+
+  # L26 (second review): the redacted body is built without a substring of the body, so wiping the
+  # body leaves no copy of the secret, whether the body is short (embedded) or long.
+  def test_capture_leaves_no_copy_of_the_secret
+    [40, 5_000].each do |padding|
+      secret = HkdfGuardTest::HeapScan.secret
+      # The padding follows the value: the old code's tail substring, from the value's end, shared
+      # the body when it was too long to embed.
+      body = +'{"value":"' << secret << %(","id":"#{'x' * padding}"})
+      @cache = remote(miss_lifetime: 0)
+      left = HkdfGuardTest::HeapScan.copies_left(secret) do
+        HkdfGuard::ArrayUtility.zero_memory(secret)
+        @cache.on_fetch = ->(_, sink) { Body.capture(body, sink, "value") }
+        @cache.decrypt_bytes("item").close
+      end
+
+      assert_equal 0, left, "copies of the secret left with a #{padding}-byte padding"
+    end
   end
 
   def test_a_frozen_body_is_read_from_a_copy
