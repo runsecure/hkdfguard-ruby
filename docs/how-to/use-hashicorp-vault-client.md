@@ -77,7 +77,8 @@ which copies them.
 including retries; 0 for none), `max_response_bytes` (16 MiB by default), `retry_options` (a
 `VaultRetryOptions`), `rate_limiter` (a `VaultRateLimiter`), `follow_redirects`, `redirect_hosts`,
 `namespace` and `enforce_read_your_writes_consistency`. `address` may also be
-`unix:///path/to/agent.sock`, for a Vault Agent's socket. The switches (`allow_unencrypted_http`,
+`unix:///path/to/agent.sock`, for a Vault Agent's socket; on Windows, `unix:///C:/path/to/agent.sock`
+or `unix://C:/path/to/agent.sock`. The switches (`allow_unencrypted_http`,
 `follow_redirects`, `enforce_read_your_writes_consistency` and `VaultTlsOptions#insecure_skip_verify`)
 must be `true`, `false` or `nil`: a string such as `"false"` raises `ArgumentError`.
 

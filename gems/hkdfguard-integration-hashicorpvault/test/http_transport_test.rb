@@ -242,7 +242,9 @@ class HttpTransportTest < Minitest::Test
     reader = Thread.current
     clock = -> { Thread.current == reader ? 0.0 : 1_000.0 }
     limited = V::HttpTransport.const_get(:LimitedHttp, false)
+    # Removed before each redefinition, so -w has nothing to warn about.
     limited.alias_method(:real_cut!, :cut!)
+    limited.remove_method(:cut!)
     limited.define_method(:cut!) { nil }
 
     error = assert_raises(V::VaultTimeoutError) do
@@ -250,6 +252,7 @@ class HttpTransportTest < Minitest::Test
     end
     assert_match(%r{\AVault request GET /v1/late timed out after }, error.message)
   ensure
+    limited&.remove_method(:cut!)
     limited&.alias_method(:cut!, :real_cut!)
     limited&.remove_method(:real_cut!)
   end

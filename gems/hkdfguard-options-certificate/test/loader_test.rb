@@ -398,12 +398,14 @@ class CertificateOptionsLoaderTest < Minitest::Test
   end
 
   # A file's path as a Linux source names it. On Windows its drive-relative form ("/Users/..."): absolute
-  # by Linux's rules, and still the same file while the working directory is on that drive.
+  # by Linux's rules, and the same file while the working directory is on that drive - so when it isn't
+  # (CI's checkout is on D:, the home folder on C:), the test runs in the files' folder; TrustedFolder's
+  # teardown moves back.
   def linux_path(path)
     return path unless Gem.win_platform?
 
     drive = path[/\A[A-Za-z]:/]
-    skip "The test files' drive isn't the working directory's" unless File.expand_path("/").start_with?(drive)
+    Dir.chdir(File.dirname(path)) unless File.expand_path("/").start_with?(drive)
     path.delete_prefix(drive)
   end
 

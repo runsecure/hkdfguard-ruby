@@ -9,6 +9,7 @@ module HkdfGuardTest
   module TrustedFolder
     def setup
       super
+      @working_directory = Dir.pwd
       # Windows has no passwd entry; its home folder admits only SYSTEM, Administrators and the account.
       home = Gem.win_platform? ? Dir.home : Etc.getpwuid(Process.euid).dir
       @dir = File.join(home, ".hkdfguard", "ruby-tests", "files-#{Process.pid}-#{rand(1 << 32).to_s(16)}")
@@ -17,6 +18,9 @@ module HkdfGuardTest
     end
 
     def teardown
+      # Back to where the test started, should it have moved into the folder: Windows can't remove the
+      # working directory.
+      Dir.chdir(@working_directory)
       FileUtils.chmod_R("u+rwx", @dir) if File.exist?(@dir)
       FileUtils.rm_rf(@dir)
       super

@@ -130,6 +130,13 @@ class VaultClientRedirectTest < Minitest::Test
                  refusal.call("http://vault.example.com"))
     assert_match(/must not hold credentials/, refusal.call("https://u:p@vault.example.com"))
     assert_match(/names no socket/, refusal.call("unix:///"))
+    assert_match(/names no socket/, refusal.call("unix://C:/"))
+    socket = ->(address) { C.send(:base_address, V::VaultClientOptions.new(address: address)).last }
+
+    assert_equal "/var/run/vault.sock", socket.call("unix:///var/run/vault.sock")
+    # A Windows socket keeps its drive, written either way.
+    assert_equal "C:/run/vault agent.sock", socket.call("unix://C:/run/vault%20agent.sock")
+    assert_equal "d:/run/vault.sock", socket.call("unix:///d:/run/vault.sock")
     assert_kind_of C,
                    C.new(@protector,
                          V::VaultClientOptions.new(address: "http://vault.example.com", allow_unencrypted_http: true))
