@@ -13,7 +13,7 @@ module ScriptTest
     Dir.mktmpdir do |source|
       files.each do |path, text|
         FileUtils.mkdir_p(File.join(source, File.dirname(path)))
-        File.write(File.join(source, path), text)
+        File.binwrite(File.join(source, path), text) # as given: text mode on Windows would add CRs
       end
       spec = Gem::Specification.new do |s|
         s.name = name

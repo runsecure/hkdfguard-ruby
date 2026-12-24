@@ -293,7 +293,9 @@ class HttpTransportTest < Minitest::Test
     proxy = HkdfGuardTest::SlowPeer.trickling_proxy
     transport = V::HttpTransport.new(URI("https://vault.example.invalid/v1/"))
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    with_env("http_proxy" => "http://127.0.0.1:#{proxy.port}", "HTTP_PROXY" => nil, "no_proxy" => nil) do
+    # Both spellings name the proxy: on Windows they are one variable, so clearing either clears both.
+    address = "http://127.0.0.1:#{proxy.port}"
+    with_env("http_proxy" => address, "HTTP_PROXY" => address, "no_proxy" => nil, "NO_PROXY" => nil) do
       error = assert_raises(V::VaultTimeoutError) { transport.request("GET", "x", timeout: 1, read_limit: 10) }
 
       assert_match(%r{\AVault request GET /v1/x timed out after 1s}, error.message)

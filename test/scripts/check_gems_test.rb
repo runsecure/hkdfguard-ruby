@@ -8,7 +8,8 @@ require File.join(REPO, "gemspec_helper")
 class CheckGemsTest < Minitest::Test
   include ScriptTest
 
-  LICENSE = File.read(File.join(REPO, "LICENSE"))
+  # Bytes, as check_gems reads it: text mode on Windows would turn a CRLF checkout's line endings into LF.
+  LICENSE = File.binread(File.join(REPO, "LICENSE"))
 
   def setup = @dir = Dir.mktmpdir
   def teardown = FileUtils.rm_rf(@dir)
