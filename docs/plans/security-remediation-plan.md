@@ -869,7 +869,7 @@ commit's own copy) is still open and depends on GitHub settings.
 **Done when:** each malformed gem is reported, and `--check-published` fails for a version that is
 listed without a ruby-platform digest.
 
-**Status (2026-12-23): done, not yet committed.** As built:
+**Status (2026-12-23): done, committed in `96bf86a`.** As built:
 - **L39, paths.** `check_files` refuses any path for which `clean_path?` is false: absolute, a `..`
   part, or different from its `Pathname#cleanpath` (a `.` part or an empty one). The message is
   "hkdfguard-x ships lib/hkdfguard/../rubygems_plugin.rb, which isn't a clean relative path." The
@@ -899,6 +899,25 @@ listed without a ruby-platform digest.
   clean. The scripts aren't in the per-gem coverage run.
 
 ---
+
+## Second-review nits
+
+**Status (2026-12-23): done, not yet committed.** Six of the seven were already fixed by the groups:
+`AeadSession.create` (`881ffc7`); the `PKCS11:` spelling, the base address's user info, `strict_utf8`'s
+cause and the CLI's `1e400` (`8dad04a`); and the encrypted Vault client key (`10ed1a5`). Each has a
+test, and the findings doc now marks each with its commit. The seventh, `flock`, was fixed in
+`881ffc7`, but `UnixSystem#open` still let any other `Errno` out raw. A link swapped in after the
+checks gives `ELOOP`, whose message names the resolved path. `open` now raises `IOError` ("Could not
+open 'link.txt' (errno 62).", on macOS) for any other `SystemCallError`, and drops the cause from every error it
+raises, the `flock` one included, since the system's error names the resolved path rather than the
+one given.
+- Tests (`trusted_file_test.rb`): a real symlink opened through `open` is an `IOError` with no cause;
+  the not-found, access-denied and lock errors have no cause. They fail on the old code (3 failures).
+- Checks: `hkdfguard-securefile` is at 100% line and branch coverage, and RuboCop is clean. In the full
+  `rake test`, every suite passes except `hkdfguard-native` and `hkdfguard-native-interop`. Their
+  integration tests fail with `CryptoError` (-5) from the installed native library, on clean HEAD as
+  well, and the library's own `hkdfguard wrap` command fails the same way. That is the host, not this
+  change: they passed in group 12's run. Both gems are still at 100% coverage.
 
 ## Decisions
 

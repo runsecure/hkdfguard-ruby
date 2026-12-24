@@ -45,8 +45,10 @@ module HkdfGuard
       # Opens resolved - a path UnixChecks resolved, holding no symbolic link - for reading, with a
       # shared lock: while another process holds an exclusive one (writing it), it is tried again
       # LOCK_ATTEMPTS times, LOCK_INTERVAL apart, then refused; while it is held no one can take an
-      # exclusive lock. path names the file in errors. The file is closed on every path that doesn't
-      # return it locked.
+      # exclusive lock. path names the file in errors, which carry no cause: the system's own error
+      # names resolved. Raises FileNotFoundError, UnauthorizedAccessError, or IOError for any other
+      # failure, such as a link swapped in after the checks (ELOOP). The file is closed on every path
+      # that doesn't return it locked.
       def open(resolved, path)
         file = File.new(resolved, File::RDONLY | File::NOFOLLOW | File::BINARY)
         locked = false
@@ -59,9 +61,11 @@ module HkdfGuard
 
         raise IOError, "The process cannot access the file '#{path}' because it is being used by another process."
       rescue Errno::ENOENT, Errno::ENOTDIR
-        raise FileNotFoundError.new("Could not find file '#{path}'.", path: path)
+        raise FileNotFoundError.new("Could not find file '#{path}'.", path: path), cause: nil
       rescue Errno::EACCES
-        raise UnauthorizedAccessError, "Access to the path '#{path}' is denied."
+        raise UnauthorizedAccessError, "Access to the path '#{path}' is denied.", cause: nil
+      rescue SystemCallError => e
+        raise IOError, "Could not open '#{path}' (errno #{e.errno}).", cause: nil
       end
 
       private
@@ -75,7 +79,7 @@ module HkdfGuard
         end
         false
       rescue SystemCallError => e
-        raise IOError, "Could not lock '#{path}' (errno #{e.errno})."
+        raise IOError, "Could not lock '#{path}' (errno #{e.errno}).", cause: nil
       end
 
       # The extended ACL's write grants, nil where none are read. On Linux a named entry can only

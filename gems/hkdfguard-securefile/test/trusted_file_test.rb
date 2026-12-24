@@ -203,6 +203,7 @@ class TrustedFileTest < Minitest::Test
       error = assert_raises(IOError) { SF::UnixSystem.new.open(path, "nolock.txt") }
 
       assert_equal "Could not lock 'nolock.txt' (errno #{Errno::ENOLCK::Errno}).", error.message
+      assert_nil error.cause
     end
     assert_predicate opened, :closed?
   end
@@ -210,12 +211,25 @@ class TrustedFileTest < Minitest::Test
   def test_open_maps_errors
     unix_system_only
     system = SF::UnixSystem.new
-    assert_raises(HkdfGuard::FileNotFoundError) { system.open(File.join(@dir, "missing"), "missing") }
+
+    assert_nil assert_raises(HkdfGuard::FileNotFoundError) { system.open(File.join(@dir, "missing"), "missing") }.cause
     path = write("unreadable.txt", "x", mode: 0o000)
     skip "root reads any file" if root?
 
     error = assert_raises(HkdfGuard::UnauthorizedAccessError) { system.open(path, "unreadable.txt") }
     assert_equal "Access to the path 'unreadable.txt' is denied.", error.message
+    assert_nil error.cause
+  end
+
+  # A link swapped in after the checks fails the open with ELOOP, whose own message names the resolved
+  # path; any such error is an IOError naming only the path given, as status reports one.
+  def test_open_reports_any_other_error_as_an_io_error
+    unix_system_only
+    File.symlink(write("target.txt", "x"), link = File.join(@dir, "link.txt"))
+    error = assert_raises(IOError) { SF::UnixSystem.new.open(link, "link.txt") }
+
+    assert_equal "Could not open 'link.txt' (errno #{Errno::ELOOP::Errno}).", error.message
+    assert_nil error.cause
   end
 
   def test_status_maps_errors

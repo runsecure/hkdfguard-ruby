@@ -774,25 +774,33 @@ All in `gems/hkdfguard-integration-hashicorpvault/lib/hkdfguard/integration/hash
 
 ### Nits
 
-Not tracked individually.
+Not tracked individually. All seven were fixed by 2026-12-23; each is marked with the commit that fixed it.
 
 - `gems/hkdfguard-cryptoprovider-managed/lib/hkdfguard/crypto_provider/managed/aead_session.rb:34`:
   `AeadSession.create` is still a public way to supply a DEK and a nonce source, against the comment the
-  L4 fix left. *Read.*
+  L4 fix left. *Read.* **Fixed** in `881ffc7`: `create` is a `private_class_method`, as `new` was.
 - `gems/hkdfguard-options-certificate/lib/hkdfguard/options/certificate/validator.rb:51, 61-62`: a
   `PKCS11:` URI in another case, or with a leading space, falls through to the generic message, which
-  quotes the whole URI and its `pin-value`. *PoC (reviewer).*
+  quotes the whole URI and its `pin-value`. *PoC (reviewer).* **Fixed** in `8dad04a`: any spelling is
+  checked for a PIN first, and a wrong one gets a message that doesn't quote the URI.
 - `gems/hkdfguard-cache/lib/hkdfguard/cache/https_reader.rb:149, 151`: a rejected base address is quoted
-  with its userinfo. `VaultHttp.api_base` redacts the same case. *Read.*
+  with its userinfo. `VaultHttp.api_base` redacts the same case. *Read.* **Fixed** in `8dad04a`: quoted
+  without its user info, query and fragment.
 - `gems/hkdfguard-securefile/lib/hkdfguard/secure_file/unix_system.rb:49-60`: an `Errno` from `flock`
-  leaves the descriptor open until GC and propagates as a raw `Errno`. *Read.*
+  leaves the descriptor open until GC and propagates as a raw `Errno`. *Read.* **Fixed** in `881ffc7`:
+  closed, and an `IOError`. The nits pass (not yet committed) found that any other `Errno` from `open`
+  still escaped raw, such as `ELOOP` for a link swapped in after the checks, whose message names the
+  resolved path. It is now an `IOError` naming the path given, and every error `open` raises has no
+  cause.
 - `gems/hkdfguard-abstractions/lib/hkdfguard/abstractions/text.rb:23-31`: `strict_utf8` re-raises without
-  `cause: nil`, so the cause quotes the offending bytes of a name. *PoC (reviewer).*
+  `cause: nil`, so the cause quotes the offending bytes of a name. *PoC (reviewer).* **Fixed** in `8dad04a`.
 - `gems/hkdfguard-cache-azurekeyvault/lib/hkdfguard/cache/azure_key_vault/credentials.rb:116`:
   `"expires_on": 1e400` from the CLI raises a raw `FloatDomainError`. Fails closed. *PoC (reviewer).*
+  **Fixed** in `8dad04a`: `RangeError`, its parent, gives `AzureCredentialError`.
 - `gems/hkdfguard-integration-hashicorpvault/lib/hkdfguard/integration/hashicorp_vault/vault_tls_options.rb:183`:
   `OpenSSL::PKey.read(pem)` passes no passphrase, so an encrypted client key may prompt on a terminal.
-  *Suspected; not run.*
+  *Suspected; not run.* **Fixed** in `10ed1a5`: read with an empty passphrase, and an encrypted key is
+  refused with a message pointing to a PKCS#12 key store.
 
 ### Second review: found sound
 
