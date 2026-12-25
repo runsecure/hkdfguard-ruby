@@ -203,7 +203,28 @@ class ProtectedCacheTest < Minitest::Test
 
       assert_equal [[Names::ADD, "success"], [Names::ADD, "error"], [Names::ADD_OR_UPDATE, "success"]], results
     end
-    assert_equal [1, 1, 2, 1], logger.event_ids
+    # "completed" is logged only for what did: not for the refused add.
+    assert_equal [1, 2, 1], logger.event_ids
+  end
+
+  def test_each_decrypt_is_counted_by_its_result_and_a_failed_one_logged
+    logger = HkdfGuardTest::RecordingLogger.new
+    ring = HkdfGuardTest::FakeKeyRing.new
+    cache = C::ProtectedCache.new(ring, logger: logger)
+    cache.add("Name", +"value")
+    HkdfGuardTest::RecordingMeterProvider.record do |meter|
+      assert_equal "value", cache.decrypt("name")
+      assert_nil cache.decrypt("absent")
+      ring.retire(ring.current_version)
+      assert_raises(HkdfGuard::KeyNotFoundError) { cache.decrypt("Name") }
+
+      results = meter.counters.fetch("hkdfguard.cache.operations").adds.map { |_, tags| tags.values }
+
+      assert_equal [[Names::DECRYPT, "success"], [Names::DECRYPT, "not_found"], [Names::DECRYPT, "error"]], results
+    end
+    assert_equal [2], logger.event_ids
+    assert_match(/\A#{Regexp.escape(Names::DECRYPT)} failed\./, logger.entries.last.message)
+    refute_includes logger.entries.last.message, "Name"
   end
 
   def test_without_sensitive_logging_nothing_is_logged_but_failures

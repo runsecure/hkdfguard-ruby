@@ -10,9 +10,9 @@ module HkdfGuard
     # were stored under. #add refuses a name already there, even under concurrent callers. Nothing
     # here holds plaintext beyond a single call; the plaintext given is wiped.
     #
-    # logger (optional, any Logger): a debug entry per sensitive operation (with sensitive logging on)
-    # and an error entry per failure, including each value that couldn't be re-encrypted after a
-    # rotation, beside the spans and the hkdfguard.cache.operations counter.
+    # logger (optional, any Logger): a debug entry per value stored (with sensitive logging on) and an
+    # error entry per failure, including each value that couldn't be decrypted, or re-encrypted after
+    # a rotation, beside the spans and the hkdfguard.cache.operations counter.
     class ProtectedCache < Abstractions::ProtectedCacheBase
       include Abstractions::ProtectedCache
 
@@ -49,6 +49,10 @@ module HkdfGuard
         store(Names::ADD_OR_UPDATE, name, plaintext) { |entry| data_store(name, entry) }
       end
 
+      protected
+
+      def decrypt_failed(error) = Log.operation_failed(@logger, Names::DECRYPT, error)
+
       private
 
       def store(operation, name, plaintext)
@@ -56,9 +60,10 @@ module HkdfGuard
           if Telemetry.enable_sensitive_logging
             details = { Attributes::NAME => name.to_s, Attributes::PLAINTEXT_LENGTH => Plaintext.bytesize(plaintext) }
             Telemetry.log_sensitive_operation(span, operation, details)
-            Log.sensitive_operation_logged(@logger, operation, name)
           end
           yield encrypt_entry(name, plaintext)
+          # Only once it has: an entry that says "completed" must not precede the outcome.
+          Log.sensitive_operation_logged(@logger, operation, name) if Telemetry.enable_sensitive_logging
           Diagnostics::CacheMetrics.record(operation, Results::SUCCESS)
           nil
         rescue StandardError => e

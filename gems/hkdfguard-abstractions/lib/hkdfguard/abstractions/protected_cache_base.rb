@@ -55,14 +55,20 @@ module HkdfGuard
         end
       end
 
-      # The bytes stored under name as a new SecretBuffer the caller closes, or nil.
+      # The bytes stored under name as a new SecretBuffer the caller closes, or nil. Each call is a
+      # decrypt span, counted in hkdfguard.cache.operations as "success", "not_found" or "error".
       def decrypt_bytes(name)
         Diagnostics::Telemetry::ROOT.in_span(Diagnostics::ActivityNames::Cache::DECRYPT) do |span|
           Diagnostics::Telemetry::ROOT.log_sensitive_operation(
             span, Diagnostics::ActivityNames::Cache::DECRYPT, Diagnostics::AttributeNames::NAME => name.to_s
           )
           entry = entry_for(name)
-          entry && decrypt_entry(name, entry)
+          plaintext = entry && decrypt_found(name, entry)
+          record_decrypt(plaintext.nil? ? Diagnostics::Results::NOT_FOUND : Diagnostics::Results::SUCCESS)
+          plaintext
+        rescue StandardError
+          record_decrypt(Diagnostics::Results::ERROR)
+          raise
         end
       end
 
@@ -88,6 +94,17 @@ module HkdfGuard
       # (data_remove(name, entry), so a replacement stored meanwhile is kept) and return true; the
       # lookup then goes on as a miss.
       def try_evict_retired(_name, _entry) = false
+
+      # Called with the error when an entry the cache holds doesn't decrypt - an authentication failure,
+      # or a key version the ring no longer holds - before it is raised. Override to log it. A failure
+      # to fetch a missing name is #try_populate's own to log, so doesn't come here.
+      def decrypt_failed(_error) = nil
+
+      # Counts one lookup, with its Diagnostics::Results value. Override to count nothing, for a store
+      # inside a cache that isn't counted.
+      def record_decrypt(result)
+        Diagnostics::CacheMetrics.record(Diagnostics::ActivityNames::Cache::DECRYPT, result)
+      end
 
       def key_version_registered?(version) = !key_ring.try_get(version).nil?
 
@@ -202,6 +219,13 @@ module HkdfGuard
 
         replacement = data_fetch(name)
         replacement && key_version_registered?(replacement.key_version) ? replacement : nil
+      end
+
+      def decrypt_found(name, entry)
+        decrypt_entry(name, entry)
+      rescue StandardError => e
+        decrypt_failed(e)
+        raise
       end
 
       def decrypt_entry(name, entry)

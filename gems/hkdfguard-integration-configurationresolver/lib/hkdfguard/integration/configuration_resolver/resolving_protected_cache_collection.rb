@@ -284,6 +284,9 @@ module HkdfGuard
 
           protected
 
+          # Not a cache of its own: the sources count their lookups, as with ProtectedCacheCollection.
+          def record_decrypt(_result) = nil
+
           # A resolved value under a retired key is resolved again: dropping it makes the lookup a
           # miss here, and the collection then resolves the template. Removed only if it is still the
           # entry seen, so a value resolved meanwhile is kept.

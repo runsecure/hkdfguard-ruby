@@ -48,8 +48,9 @@ module HkdfGuard
     # a case-escaped spelling: every upper-case ASCII letter becomes '!' and its lower-case form, so
     # "prod/Db" and "prod/db" are different entries, each bound to its own spelling.
     #
-    # Telemetry: each fetch is a populate span on Telemetry::CACHE, counted as "success", "not_found"
-    # or "error"; with sensitive logging on, the secret's name (never a value) is logged.
+    # Telemetry: each fetch is a populate span on Telemetry::CACHE, and each lookup that decrypts a
+    # decrypt span, both counted as "success", "not_found" or "error"; with sensitive logging on, the
+    # secret's name (never a value) is logged once its fetch has returned.
     #
     # Unlike .NET there are no asynchronous lookups: a lookup that fetches blocks until it returns.
     class RemoteSecretCache
@@ -86,7 +87,7 @@ module HkdfGuard
 
       # key_ring: supplies the key every fetched secret is encrypted under; owned by the caller.
       # matching: a SecretNameMatching, how the store matches names. logger (optional): a debug entry
-      # per fetched name with sensitive logging on, and an error entry per failed fetch.
+      # per fetched name with sensitive logging on, and an error entry per failed fetch or decryption.
       # miss_lifetime: seconds a missing name is remembered, from 0 (never) to MAX_MISS_LIFETIME.
       # clock: returns monotonic seconds; tests replace it.
       def initialize(key_ring, matching, logger: nil, miss_lifetime: DEFAULT_MISS_LIFETIME, clock: nil)
@@ -99,7 +100,7 @@ module HkdfGuard
         @matching = matching
         @logger = logger
         @miss_lifetime = miss_lifetime
-        @store = Store.new(self, key_ring, clock || -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
+        @store = Store.new(self, key_ring, logger, clock || -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
       end
 
       # The secret's text, as a UTF-8 String the caller should wipe, or nil when there is none.
@@ -164,12 +165,16 @@ module HkdfGuard
         exact = @matching == SecretNameMatching::EXACT
         secret_name = exact ? self.class.secret_name(secret_entry_name) : secret_entry_name
         Telemetry.in_span(Names::POPULATE) do |span|
-          log_populate(span, secret_name)
+          Telemetry.log_sensitive_operation(span, Names::POPULATE, Diagnostics::AttributeNames::NAME => secret_name)
           sink = SecretValueSink.new(@store, secret_entry_name)
           begin
             fetch(secret_name, sink)
           ensure
             sink.close
+          end
+          # Only once the fetch has returned: an entry that says "completed" must not precede the outcome.
+          if Telemetry.enable_sensitive_logging
+            Diagnostics::Log.sensitive_operation_logged(@logger, Names::POPULATE, secret_name)
           end
           store_values(sink.values)
         rescue StandardError => e
@@ -177,13 +182,6 @@ module HkdfGuard
           Diagnostics::CacheMetrics.record(Names::POPULATE, Diagnostics::Results::ERROR)
           raise
         end
-      end
-
-      def log_populate(span, secret_name)
-        return unless Telemetry.enable_sensitive_logging
-
-        Telemetry.log_sensitive_operation(span, Names::POPULATE, Diagnostics::AttributeNames::NAME => secret_name)
-        Diagnostics::Log.sensitive_operation_logged(@logger, Names::POPULATE, secret_name)
       end
 
       def store_values(values)
@@ -226,8 +224,9 @@ module HkdfGuard
 
       # The encrypted entries, misses and running fetches behind a RemoteSecretCache.
       class Store < Abstractions::ProtectedCacheBase
-        def initialize(owner, key_ring, clock)
+        def initialize(owner, key_ring, logger, clock)
           super(key_ring)
+          @logger = logger
           @owner = owner
           @clock = clock
           @lock = Mutex.new
@@ -247,6 +246,8 @@ module HkdfGuard
         end
 
         protected
+
+        def decrypt_failed(error) = Diagnostics::Log.operation_failed(@logger, Names::DECRYPT, error)
 
         # A value under a retired key can be fetched again. Every entry under a retired key is dropped,
         # not just this one: one fetch stores all of a secret's keys and never replaces a cached one,

@@ -69,7 +69,8 @@ module HkdfGuard
     # A secret that doesn't exist (404 with no errors), whose latest version is deleted or destroyed,
     # or that has no such key, is reported missing. Any other answer (403, a 404 naming an error, Vault
     # sealed or unreachable) raises an Integration::HashiCorpVault::HttpRequestError carrying Vault's
-    # status and errors; a token provider's failure propagates as it is. A transient failure is first
+    # status and errors, and a success without Vault's data object (for KV version 2, its metadata
+    # object) raises InvalidDataError; a token provider's failure propagates as it is. A transient failure is first
     # retried retry_count times (see HashiCorpVaultSecretCacheOptions).
     #
     # Authentication isn't the cache's: every fetch asks its token provider for a token, handed over
@@ -121,6 +122,7 @@ module HkdfGuard
         v2 = options.kv_version == VaultKvVersion::V2
         @read_prefix = (v2 ? "#{options.mount_path}/data/" : "#{options.mount_path}/").freeze
         @data_path = (v2 ? %w[data data] : %w[data]).freeze
+        @envelope_path = (v2 ? %w[data metadata] : %w[data]).freeze
         @transport = Vault::HttpTransport.new(api_base, tls: options.tls, logger: logger)
         # Without this, every fetch fails once the key the token was protected under retires.
         token_provider.keep_current(token_protector, key_ring) if token_provider.is_a?(Vault::StaticVaultToken)
@@ -155,9 +157,15 @@ module HkdfGuard
       end
 
       # One attempt: one request, and Vault's whole response, within the timeout.
+      #
+      # Vault answers 200 only with its envelope: a data object, which for KV version 2 holds the
+      # secret's metadata. A body without it ({}, {"data":null}, a proxy's own JSON) is no secret, not
+      # one without keys, so a collection doesn't fall through to its next source.
       def read(path, protected_token, sink)
         response = send_request(path, protected_token)
-        return SecretJsonBody.capture_keys(response.body, sink, @data_path) if response.success?
+        if response.success?
+          return SecretJsonBody.capture_keys(response.body, sink, @data_path, required_object: @envelope_path)
+        end
 
         refuse(path, response)
       ensure

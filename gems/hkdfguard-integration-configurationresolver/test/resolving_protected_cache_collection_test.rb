@@ -287,6 +287,16 @@ class ResolvingProtectedCacheCollectionTest < Minitest::Test
     end
   end
 
+  def test_the_collections_own_lookups_arent_counted
+    collection = Collection.new(@ring).add_template_source(@config).add(@secrets)
+    HkdfGuardTest::RecordingMeterProvider.record do |meter|
+      assert_equal "Server=db;Password=s3cret", collection.decrypt("conn")
+      assert_equal "Server=db;Password=s3cret", collection.decrypt("conn")
+
+      assert_empty(meter.counters.values.flat_map(&:adds))
+    end
+  end
+
   def test_a_resolved_value_under_a_retired_key_is_resolved_again
     ring = HkdfGuardTest::FakeKeyRing.new
     collection = Collection.new(ring).add_template_source(@config).add(@secrets)

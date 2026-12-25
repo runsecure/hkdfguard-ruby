@@ -277,8 +277,8 @@ class RemoteSecretCacheTest < Minitest::Test
       assert_raises(Timeout::Error) { cache.decrypt("other") }
     end
 
-    # Each fetch logs the name it reads, the failed one too, before the failure.
-    assert_equal [1, 1, 2], logger.event_ids
+    # A fetch logs the name it read once it has: the failed one only its failure, and only once.
+    assert_equal [1, 2], logger.event_ids
     assert(logger.entries.map { |entry| entry.message.to_s }.any? { |message| message.include?("prod/Item") })
     refute(logger.entries.map { |entry| entry.message.to_s }.any? { |message| message.include?("never-logged") })
   end
@@ -305,10 +305,33 @@ class RemoteSecretCacheTest < Minitest::Test
 
         assert_equal 3, tracer.named(Names::POPULATE).size
       end
-      results = meter.counters.fetch("hkdfguard.cache.operations").adds.map { |_, tags| tags["hkdfguard.result"] }
+      results = meter.counters.fetch("hkdfguard.cache.operations").adds.map { |_, tags| tags.values }
 
-      assert_equal %w[success not_found error], results
+      # Each lookup's fetch, then the lookup itself.
+      assert_equal(%w[success not_found error].flat_map { |r| [[Names::POPULATE, r], [Names::DECRYPT, r]] }, results)
     end
+  end
+
+  def test_a_fetch_that_finds_nothing_still_logs_its_name
+    logger = HkdfGuardTest::RecordingLogger.new
+    cache = remote(logger: logger)
+
+    HkdfGuardTest.with_sensitive_logging(HkdfGuard::Diagnostics::Telemetry::CACHE) { assert_nil cache.decrypt("absent") }
+
+    assert_equal [1], logger.event_ids
+  end
+
+  def test_a_cached_value_that_doesnt_decrypt_is_logged
+    logger = HkdfGuardTest::RecordingLogger.new
+    ring = HkdfGuardTest::FakeKeyRing.new
+    cache = remote(ring: ring, logger: logger)
+    cache.set("item", "value")
+    cache.decrypt("item")
+    ring.keys.fetch(ring.current_version).define_singleton_method(:decrypt) { |*| raise HkdfGuard::CryptographicError, "no" }
+
+    assert_raises(HkdfGuard::CryptographicError) { cache.decrypt("item") }
+    assert_equal [2], logger.event_ids
+    assert_match(/#{Regexp.escape(Names::DECRYPT)} failed\./, logger.entries.last.message)
   end
 
   def test_the_base_class_requires_a_name_rule_and_a_fetch

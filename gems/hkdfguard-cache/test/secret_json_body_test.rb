@@ -23,8 +23,8 @@ class SecretJsonBodyTest < Minitest::Test
     [redacted, cached]
   end
 
-  def capture_keys(body, path)
-    @cache.on_fetch = ->(_, sink) { Body.capture_keys(body.dup, sink, path) }
+  def capture_keys(body, path, **options)
+    @cache.on_fetch = ->(_, sink) { Body.capture_keys(body.dup, sink, path, **options) }
   end
 
   def refused(body, text = "value", base64 = nil, **options)
@@ -242,6 +242,32 @@ class SecretJsonBodyTest < Minitest::Test
 
       assert_raises(HkdfGuard::InvalidDataError, body) { @cache.decrypt("item#k") }
     end
+  end
+
+  def test_capture_keys_refuses_a_body_without_the_required_object
+    ["{}", '{"data":null}', '{"data":{}}', '{"data":{"data":{"k":"v"}}}', '{"data":{"data":{"k":"v"},"metadata":null}}',
+     '{"data":{"data":{"k":"v"},"metadata":[]}}', '{"metadata":{},"data":{"data":{"k":"v"}}}',
+     '{"data":{"data":{"metadata":{}}}}', '{"data":{"Metadata":{}}}'].each do |body|
+      capture_keys(body, %w[data data], required_object: %w[data metadata])
+      error = assert_raises(HkdfGuard::InvalidDataError, body) { @cache.decrypt("item#k") }
+
+      assert_equal "The response body has no 'data.metadata' object.", error.message
+    end
+    capture_keys('{"data":{"metadata"', %w[data data], required_object: %w[data metadata])
+
+    assert_match(/isn't valid JSON/, assert_raises(HkdfGuard::InvalidDataError) { @cache.decrypt("item#k") }.message)
+  end
+
+  def test_capture_keys_reads_a_body_with_the_required_object
+    ['{"data":{"data":{"k":"v"},"metadata":{}}}', '{"x":[{"data":1}],"data":{"metadata":{"a":1},"data":{"k":"v"}}}',
+     '{"data":{"meta\\u0064ata":{},"data":{"k":"v"}}}'].each_with_index do |body, index|
+      capture_keys(body, %w[data data], required_object: %w[data metadata])
+
+      assert_equal "v", @cache.decrypt("item#{index}#k"), body
+    end
+    capture_keys('{"data":{"data":null,"metadata":{"version":3}}}', %w[data data], required_object: %w[data metadata])
+
+    assert_nil @cache.decrypt("item#k")
   end
 
   def test_capture_keys_returns_nil

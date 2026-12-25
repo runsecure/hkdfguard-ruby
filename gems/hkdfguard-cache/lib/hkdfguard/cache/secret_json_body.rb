@@ -60,20 +60,24 @@ module HkdfGuard
       # {"data":{"data":{"username":"...","password":"..."}}}. A path that leads to no object hands
       # nothing over. body is wiped, unless frozen. Returns nil.
       #
-      # Raises InvalidDataError when body isn't a JSON object or is MAX_BODY_LENGTH bytes or more, or
-      # the object holds a member name more than once.
-      def capture_keys(body, sink, object_path)
-        read(body, sink, object_path, Target.new(nil, nil, sink, [], {}, false))
+      # required_object (optional) is the path of an object body must hold - the envelope every success
+      # response from the real store has, such as %w[data metadata] for Vault's KV version 2 - so a body
+      # without it is refused rather than read as a secret with no keys.
+      #
+      # Raises InvalidDataError when body isn't a JSON object or is MAX_BODY_LENGTH bytes or more, the
+      # object holds a member name more than once, or there is no object at required_object.
+      def capture_keys(body, sink, object_path, required_object: nil)
+        read(body, sink, object_path, Target.new(nil, nil, sink, [], {}, false), required_object: required_object)
         nil
       end
 
-      def read(body, sink, object_path, target, extracting: false)
+      def read(body, sink, object_path, target, extracting: false, required_object: nil)
         check_arguments(body, sink, object_path, extracting: extracting)
         object_path = object_path.map(&:to_s)
         json = body.frozen? ? body.b : body
         encoding = json.encoding
         json.force_encoding(Encoding::BINARY)
-        parse(json, object_path, target)
+        parse(json, object_path, target, required_object)
       ensure
         # A body refused before it was read (one too long) is wiped too.
         ArrayUtility.zero_memory(json || (body if body.is_a?(String)))
@@ -92,10 +96,13 @@ module HkdfGuard
       end
       private_class_method :check_arguments
 
-      def parse(json, object_path, target)
+      def parse(json, object_path, target, required_object)
         scanner = JsonScanner.new(json)
         begin
           raise InvalidDataError, "The response body isn't a JSON object." unless scanner.peek_kind == :object
+          unless required_object.nil? || object_at?(JsonScanner.new(json), required_object, 1)
+            raise InvalidDataError, "The response body has no '#{required_object.join('.')}' object."
+          end
 
           read_object(scanner, object_path, target, 1)
           scanner.finish!
@@ -107,6 +114,22 @@ module HkdfGuard
         target.text_property.nil? ? nil : redact(json, target.secrets)
       end
       private_class_method :parse
+
+      # Whether the object the scanner is at holds an object at path's property names. Reads no values,
+      # and may leave the scanner anywhere.
+      def object_at?(scanner, path, depth)
+        return true if path.empty?
+
+        scanner.each_member(depth) do |start, stop|
+          if name_if_short(scanner, start, stop, path.take(1)) == path[0] && scanner.peek_kind == :object
+            return object_at?(scanner, path.drop(1), depth + 1)
+          end
+
+          scanner.skip_value(depth)
+        end
+        false
+      end
+      private_class_method :object_at?
 
       # Reads the members of the object the scanner is at, descending object_path.
       def read_object(scanner, object_path, target, depth)

@@ -43,10 +43,21 @@ holds the DEK. Each key uses AES-256-GCM or ChaCha20-Poly1305.
   from PKCS#12 and PEM files or a Linux OpenSSL provider (`tpm2`, `pkcs11`).
 - `hkdfguard-integration-hashicorpvault`, `-cache-hashicorpvault`: a Vault client and a KV cache. The
   cache keeps a `StaticVaultToken` encrypted under the ring's current key as it rotates; for the
-  client, use `StaticVaultToken#keep_current` or pass `key_ring:`.
+  client, use `StaticVaultToken#keep_current` or pass `key_ring:`. A successful answer without Vault's
+  `data` object (for KV version 2, its `metadata` object) raises `InvalidDataError` rather than reading
+  as a missing secret, so a collection never answers with a later source's value instead.
 - `hkdfguard-cache-awssecretsmanager`, `-cache-azurekeyvault`, `-cache-googlesecretmanager`: caches
   over the cloud secret stores.
 - `hkdfguard-integration-configurationresolver`: `${name}` templates resolved from the caches.
+
+### Cache telemetry
+
+- `hkdfguard.cache.operations` counts every lookup a `ProtectedCache` or remote secret cache decrypts,
+  under `hkdfguard.cache.decrypt`, as `success`, `not_found` or `error`, beside each add and fetch. File
+  caches count their loads only, and collections nothing of their own.
+- A cached value that doesn't decrypt is logged as event 2 (`operation_failed`).
+- Event 1 ("completed", logged only with sensitive logging on) is written once the operation has
+  succeeded, or the fetch has returned, and never for one that failed.
 
 ### Known limitations
 

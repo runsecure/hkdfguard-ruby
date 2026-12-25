@@ -251,6 +251,38 @@ class HashiCorpVaultSecretCacheTest < Minitest::Test
     assert_equal 2, fake.received.size
   end
 
+  # Reported missing, a collection would go on to answer with a later source's value.
+  def test_a_success_without_vaults_envelope_is_an_error_not_a_missing_secret
+    bodies = [{}, { "data" => nil }, { "data" => {} }, { "data" => { "data" => { "value" => "v" } } }, { "ok" => true }]
+    fake = vault
+    bodies.each_with_index { |body, index| fake.json("GET", "/v1/secret/data/app#{index}", body) }
+    fallback = C::ProtectedCache.new(@ring)
+    bodies.each_index do |index|
+      fallback.add("app#{index}", +"another source's")
+      collection = C::ProtectedCacheCollection.new.add(cache(fake)).add(fallback)
+      error = assert_raises(HkdfGuard::InvalidDataError) { collection.decrypt("app#{index}") }
+
+      assert_equal "The response body has no 'data.metadata' object.", error.message
+    end
+    assert_equal bodies.size, fake.received.size
+  end
+
+  def test_a_kv1_success_without_a_data_object_is_an_error
+    fake = vault.json("GET", "/v1/secret/app", { "data" => nil })
+    fake.json("GET", "/v1/secret/empty", { "data" => {} })
+    cache = cache(fake, options: options(kv_version: C::VaultKvVersion::V1))
+
+    assert_equal "The response body has no 'data' object.",
+                 assert_raises(HkdfGuard::InvalidDataError) { cache.decrypt("app") }.message
+    assert_nil cache.decrypt("empty")
+  end
+
+  def test_a_kv2_secret_with_metadata_and_no_data_is_missing
+    fake = vault.json("GET", "/v1/secret/data/app", kv2(nil))
+
+    assert_nil cache(fake).decrypt("app")
+  end
+
   def test_a_response_body_is_wiped_whatever_its_answer
     bodies = []
     transport = lambda do |*, **|

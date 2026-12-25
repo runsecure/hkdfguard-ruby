@@ -384,7 +384,9 @@ default, or `V1`), `namespace`, `timeout` (seconds per attempt, 30 by default), 
 the cache follows no redirect.
 
 A secret that doesn't exist, or has no such key, reads as `nil`, and the miss is remembered for 30
-seconds. Any other refusal raises `HttpRequestError` with Vault's status. A cached value is kept
+seconds. Any other refusal raises `HttpRequestError` with Vault's status, and a successful answer
+without Vault's `data` object (for KV version 2, the `metadata` object in it) raises
+`HkdfGuard::InvalidDataError` rather than reading as `nil`. A cached value is kept
 until the ring retires the key it was encrypted under; build a new cache to pick up a changed secret
 sooner. The cache works anywhere a protected cache does, such as
 [resolving configuration templates](resolve-configuration-templates.md) or as a certificate
