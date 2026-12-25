@@ -193,6 +193,34 @@ class HashiCorpVaultSecretCacheTest < Minitest::Test
     assert_equal 2, attempts
   end
 
+  def test_a_static_token_outlives_the_key_it_was_protected_under
+    @ring = HkdfGuardTest::Secrets.retiring_ring
+    @protector = @ring.create_protector(C::HashiCorpVaultSecretCache::TOKEN_PURPOSE)
+    fake = vault
+    %w[a b].each { |name| fake.json("GET", "/v1/secret/data/#{name}", kv2("value" => name)) }
+    # Protected without the ring: the cache keeps it current.
+    cache = cache(fake, provider: V::StaticVaultToken.protect(@protector, +TOKEN))
+
+    assert_equal "a", cache.decrypt("a")
+    2.times { HkdfGuardTest::Secrets.rotate(@ring) }
+
+    refute_includes @ring.versions, 1
+    assert_equal "b", cache.decrypt("b")
+    assert_equal TOKEN, fake.received.last["x-vault-token"]
+  end
+
+  def test_another_providers_token_under_a_retired_key_is_refused_naming_the_cause
+    @ring = HkdfGuardTest::Secrets.retiring_ring
+    @protector = @ring.create_protector(C::HashiCorpVaultSecretCache::TOKEN_PURPOSE)
+    fake = vault
+    cache = cache(fake, provider: Provider.new(@protector.encrypt(+TOKEN)))
+    2.times { HkdfGuardTest::Secrets.rotate(@ring) }
+    error = assert_raises(HkdfGuard::InvalidOperationError) { cache.decrypt("x") }
+
+    assert_match(/no longer holds/, error.message)
+    assert_empty fake.received
+  end
+
   def test_a_token_that_isnt_protected_is_refused_without_a_request
     fake = vault
     cache = cache(fake, provider: Provider.new(TOKEN))

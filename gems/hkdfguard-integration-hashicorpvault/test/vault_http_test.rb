@@ -198,7 +198,10 @@ class VaultHttpTest < Minitest::Test
     assert_equal not_protected, error.message
     assert_nil error.cause
     assert_equal not_protected, refusal.call(other.encrypt(+"hvs.x")).message
-    assert_equal not_protected, refusal.call(protector.encrypt(+"x").sub(/::v\d+::/, "::v99::")).message
+    retired = refusal.call(protector.encrypt(+"x").sub(/::v\d+::/, "::v99::"))
+
+    assert_match(/a key version the key ring no longer holds: retired since/, retired.message)
+    assert_nil retired.cause
     assert_equal "The protected Vault token isn't a token: printable ASCII, with no spaces.",
                  refusal.call(protector.encrypt(+"has space")).message
     assert_raises(ArgumentError) { H.decrypt_token(nil, "x") }

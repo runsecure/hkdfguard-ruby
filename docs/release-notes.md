@@ -41,7 +41,9 @@ holds the DEK. Each key uses AES-256-GCM or ChaCha20-Poly1305.
 - `hkdfguard-encryptedconfiguration`: `ProtectedConfiguration` over a Hash, `ENV` or YAML.
 - `hkdfguard-options`, `-options-certificate`: settings read from configuration, validated; certificates
   from PKCS#12 and PEM files or a Linux OpenSSL provider (`tpm2`, `pkcs11`).
-- `hkdfguard-integration-hashicorpvault`, `-cache-hashicorpvault`: a Vault client and a KV cache.
+- `hkdfguard-integration-hashicorpvault`, `-cache-hashicorpvault`: a Vault client and a KV cache. The
+  cache keeps a `StaticVaultToken` encrypted under the ring's current key as it rotates; for the
+  client, use `StaticVaultToken#keep_current` or pass `key_ring:`.
 - `hkdfguard-cache-awssecretsmanager`, `-cache-azurekeyvault`, `-cache-googlesecretmanager`: caches
   over the cloud secret stores.
 - `hkdfguard-integration-configurationresolver`: `${name}` templates resolved from the caches.

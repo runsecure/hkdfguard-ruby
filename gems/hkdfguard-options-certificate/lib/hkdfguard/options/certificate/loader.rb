@@ -15,6 +15,11 @@ module HkdfGuard
         CERTIFICATE_PEM = /-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----/m
         ENCRYPTED_BEGIN = "-----BEGIN ENCRYPTED PRIVATE KEY-----"
         ENCRYPTED_END = "-----END ENCRYPTED PRIVATE KEY-----"
+        TPM_KEY_BEGIN = "-----BEGIN TSS2 PRIVATE KEY-----"
+        TPM_KEY_END = "-----END TSS2 PRIVATE KEY-----"
+        # The object identifiers a TPM 2.0 key file starts with, in DER: a loadable, importable or sealed
+        # key (2.23.133.10.1.3, .4 and .5).
+        TPM_KEY_TYPES = [3, 4, 5].map { |type| [6, 6, 0x67, 0x81, 5, 0x0A, 1, type].pack("C*").freeze }.freeze
         STORES = { windows: "Windows certificate store", macos: "macOS keychain" }.freeze
 
         # passwords: a protected cache (an Abstractions::ProtectedReadOnlyCache) holding the secret
@@ -236,16 +241,49 @@ module HkdfGuard
         end
 
         # The key through the provider's decoder: a pkcs11: URI as the PEM pkcs11-provider decodes, or
-        # the key file's contents.
+        # the key file's contents - only a TPM key blob, which just that TPM can use: OpenSSL would open a
+        # key in the clear there too, around File.AllowUnprotectedPrivateKey.
         def provider_key(linux)
           uri = linux.key_uri
           return OpenSSL::PKey.read(OpenSslProvider.pkcs11_uri_pem(uri), "") if uri.start_with?("pkcs11:")
 
-          read(uri.delete_prefix("file:")) { |buffer| buffer.with_bytes { |pem| OpenSSL::PKey.read(pem, "") } }
+          read(uri.delete_prefix("file:")) do |buffer|
+            buffer.with_bytes do |blob|
+              unless tpm_key_blob?(blob)
+                raise CryptographicError, "Linux.KeyUri names a file that isn't a TPM key blob (TSS2 PRIVATE KEY); a " \
+                                          "key in the clear belongs in File, with a password."
+              end
+
+              OpenSSL::PKey.read(blob, "")
+            end
+          end
         rescue OpenSSL::PKey::PKeyError => e
           # The message leaves the URI out, which may name a PIN file.
           raise CryptographicError, "The OpenSSL provider '#{linux.provider}' can't open the key Linux.KeyUri names " \
                                     "(#{e.message})."
+        end
+
+        # Whether blob is the TCG's TPM 2.0 key file: PEM "TSS2 PRIVATE KEY", with no other key beside it,
+        # or the DER sequence it encodes. It may be a misconfigured key in the clear, so nothing is copied
+        # out of it but its first bytes, or the one TSS2 block, which the TPM has encrypted.
+        def tpm_key_blob?(blob)
+          return tpm_key_der?(blob) if blob.getbyte(0) == 0x30
+
+          first = blob.byteindex(TPM_KEY_BEGIN)
+          last = first && blob.byteindex(TPM_KEY_END, first)
+          return false unless last && occurrences(blob, "PRIVATE KEY") == 2
+
+          body = first + TPM_KEY_BEGIN.bytesize
+          tpm_key_der?(blob.byteslice(body, last - body).unpack1("m"))
+        end
+
+        # Whether der is a SEQUENCE whose first member is a TPM key's type.
+        def tpm_key_der?(der)
+          length = der.getbyte(1)
+          return false unless der.getbyte(0) == 0x30 && length
+
+          start = 2 + (length > 0x80 ? length & 0x7F : 0)
+          TPM_KEY_TYPES.include?(der.byteslice(start, 8)&.b)
         end
 
         def with_key(certificate, key, chain, where)

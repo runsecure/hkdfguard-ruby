@@ -8,6 +8,8 @@ module HkdfGuard
       class CertificateOptionsValidator
         SOURCES = [[:windows, "Windows", :windows], [:macos, "MacOS", :macos], [:linux, "Linux", :linux],
                    [:file, "File", nil]].freeze
+        # OpenSSL's own providers: they hold no key, and read one from any file in the clear.
+        SOFTWARE_PROVIDERS = %w[default base legacy fips null].freeze
         PLATFORM_NAMES = { windows: "Windows", macos: "macOS", linux: "Linux" }.freeze
 
         attr_reader :platform
@@ -137,12 +139,21 @@ module HkdfGuard
             failures << "Linux.Provider must be an OpenSSL provider's name - \"tpm2\" or \"pkcs11\" - not " \
                         "'#{provider}'."
           end
+          if provider.is_a?(String) && SOFTWARE_PROVIDERS.include?(provider.downcase)
+            failures << "Linux.Provider '#{provider}' is one of OpenSSL's own, which holds no key and reads one from " \
+                        "a file in the clear; name the provider that holds the key - \"tpm2\" or \"pkcs11\" - or use " \
+                        "File for a key file."
+          end
           if require_private_key
             if blank?(linux.key_uri)
               failures << "Linux.KeyUri is required: the key as the provider names it, e.g. \"pkcs11:token=...;" \
                           "object=...\" or the path of a TSS2 PRIVATE KEY file."
             elsif @platform == :linux && (problem = self.class.provider_key_problem(linux.key_uri))
               failures << problem
+            elsif provider != "tpm2" && self.class.absolute?(linux.key_uri.delete_prefix("file:"), :linux)
+              # A TPM key blob is wrapped by the TPM; any other provider would read whatever key file it names.
+              failures << "Linux.KeyUri may be a file path only with the tpm2 provider, for a TPM key blob; other " \
+                          "providers name the key with a URI (\"pkcs11:...\")."
             end
           end
           validate_path("Linux.CertificateFile", linux.certificate_file, failures)

@@ -321,13 +321,30 @@ class CertificateOptionsLoaderTest < Minitest::Test
 
   # Linux providers
 
-  def linux_options(key_uri: nil, provider: "default", require_private_key: true)
+  def linux_options(key_uri: nil, provider: "tpm2", require_private_key: true)
     C::CertificateOptions.new(
       require_private_key: require_private_key,
       linux: C::LinuxOpenSslProviderOptions.new(provider: provider,
-                                                key_uri: key_uri || linux_path(write("server.key", server.key_pem)),
+                                                key_uri: key_uri || linux_path(write("tpm.key", tpm_key)),
                                                 certificate_file: linux_path(write("server.pem", server.pem)))
     )
+  end
+
+  # A TPM 2.0 key file as tpm2-openssl writes one, as far as the loader looks: the SEQUENCE and the key's type.
+  def tpm_key_der(type = 3)
+    type = OpenSSL::ASN1::ObjectId("2.23.133.10.1.#{type}")
+    OpenSSL::ASN1::Sequence([type, OpenSSL::ASN1::OctetString("x" * 200)]).to_der
+  end
+
+  def tpm_key(der = tpm_key_der)
+    "-----BEGIN TSS2 PRIVATE KEY-----\n#{[der].pack('m')}-----END TSS2 PRIVATE KEY-----\n"
+  end
+
+  # Loads options with key standing in for what the provider's decoder gives, no provider being loaded.
+  def load_from_provider(key, options = linux_options)
+    C::OpenSslProvider.stub(:ensure_loaded, nil) do
+      OpenSSL::PKey.stub(:read, key) { loader(platform: :linux).load(options) }
+    end
   end
 
   # A file's path as a Linux source names it. On Windows its drive-relative form ("/Users/..."): absolute
@@ -349,12 +366,31 @@ class CertificateOptionsLoaderTest < Minitest::Test
     refute_predicate loaded, :private_key?
   end
 
-  def test_a_linux_key_is_read_through_its_providers_decoder
-    key_uri = "file:#{linux_path(write('server.key', server.key_pem))}"
-    loaded = loader(platform: :linux).load(linux_options(key_uri: key_uri))
+  def test_a_tpm_key_blob_is_read_through_its_providers_decoder
+    key = OpenSSL::PKey.read(server.key_pem)
+    blobs = [tpm_key, "a comment\n#{tpm_key}", tpm_key_der, tpm_key_der(4), tpm_key_der(5)]
+    blobs.each_with_index do |blob, index|
+      path = linux_path(write("tpm#{index}.key", blob))
 
-    assert loaded.certificate.check_private_key(loaded.private_key)
-    assert_includes OpenSSL::Provider.provider_names, "default"
+      ["", "file:"].each do |prefix|
+        loaded = load_from_provider(key, linux_options(key_uri: prefix + path))
+
+        assert loaded.certificate.check_private_key(loaded.private_key)
+      end
+    end
+  end
+
+  # OpenSSL would open each: a key in the clear, around File.AllowUnprotectedPrivateKey.
+  def test_a_key_file_that_isnt_a_tpm_key_blob_is_refused_unread
+    der = OpenSSL::PKey.read(server.key_pem).private_to_der
+    [server.key_pem, der, tpm_key + server.key_pem, server.key_pem + tpm_key, tpm_key(der), "", "0", "junk"]
+      .each_with_index do |contents, index|
+      options = linux_options(key_uri: linux_path(write("plain#{index}.key", contents)))
+      error = assert_raises(HkdfGuard::CryptographicError) { load_from_provider(->(*) { flunk "it was opened" }, options) }
+
+      assert_equal "Linux.KeyUri names a file that isn't a TPM key blob (TSS2 PRIVATE KEY); a key in the clear " \
+                   "belongs in File, with a password.", error.message
+    end
   end
 
   def test_a_provider_key_must_sign_as_the_certificate
@@ -363,9 +399,9 @@ class CertificateOptionsLoaderTest < Minitest::Test
     impostor.define_singleton_method(:sign) { |digest, data| other.sign(digest, data) }
 
     error = assert_raises(HkdfGuard::CryptographicError) do
-      OpenSSL::PKey.stub(:read, impostor) { loader(platform: :linux).load(linux_options) }
+      load_from_provider(impostor)
     end
-    assert_equal "The OpenSSL provider 'default' signed with a key that isn't the certificate's.", error.message
+    assert_equal "The OpenSSL provider 'tpm2' signed with a key that isn't the certificate's.", error.message
   end
 
   def test_a_provider_key_that_cant_sign_is_refused_when_loaded
@@ -373,9 +409,9 @@ class CertificateOptionsLoaderTest < Minitest::Test
     locked.define_singleton_method(:sign) { |*| raise OpenSSL::PKey::PKeyError, "the token is locked" }
 
     error = assert_raises(HkdfGuard::CryptographicError) do
-      OpenSSL::PKey.stub(:read, locked) { loader(platform: :linux).load(linux_options) }
+      load_from_provider(locked)
     end
-    assert_equal "The OpenSSL provider 'default' holds the key Linux.KeyUri names but can't sign with it (the token " \
+    assert_equal "The OpenSSL provider 'tpm2' holds the key Linux.KeyUri names but can't sign with it (the token " \
                  "is locked).", error.message
   end
 
@@ -391,15 +427,17 @@ class CertificateOptionsLoaderTest < Minitest::Test
 
   def test_a_pkcs11_key_needs_its_provider
     error = assert_raises(HkdfGuard::CryptographicError) do
-      loader(platform: :linux).load(linux_options(key_uri: "pkcs11:token=t;object=k"))
+      C::OpenSslProvider.stub(:ensure_loaded, nil) do
+        loader(platform: :linux).load(linux_options(provider: "pkcs11", key_uri: "pkcs11:token=t;object=k"))
+      end
     end
-    assert_match(/\AThe OpenSSL provider 'default' can't open the key Linux.KeyUri names \(/, error.message)
+    assert_match(/\AThe OpenSSL provider 'pkcs11' can't open the key Linux.KeyUri names \(/, error.message)
     refute_includes error.message, "token=t"
   end
 
   def test_a_provider_that_cant_be_loaded_is_named
     error = assert_raises(HkdfGuard::CryptographicError) do
-      loader(platform: :linux).load(linux_options(provider: "tpm2-not-installed"))
+      loader(platform: :linux).load(linux_options(provider: "tpm2-not-installed", key_uri: "pkcs11:object=k"))
     end
     assert_match(/\AThe OpenSSL provider 'tpm2-not-installed' can't be loaded: /, error.message)
     assert error.message.end_with?("Is it installed (for tpm2-not-installed: the tpm2-not-installed package)?")

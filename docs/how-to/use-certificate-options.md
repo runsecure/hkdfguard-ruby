@@ -190,7 +190,9 @@ openssl req -provider tpm2 -provider default -new -x509 -key tls-key.pem -subj /
 
 `KeyUri` is the absolute path of `tls-key.pem`, optionally written `file:/etc/myapp/tls-key.pem` - a
 key blob only that TPM can load, not the key itself. The loader reads it through `TrustedFile`, like
-the certificate. Ruby's OpenSSL reads a provider key only through the provider's decoder, from a
+the certificate, and refuses a file that isn't such a blob: a key in the clear belongs in `File`, with
+a password. Only `tpm2` takes a file path, and OpenSSL's own providers (`default`, `base`, `legacy`,
+`fips`, `null`), which hold no key, are refused. Ruby's OpenSSL reads a provider key only through the provider's decoder, from a
 file, so a persistent handle (`handle:0x81000001`) is refused by the validator: give the TSS2 PRIVATE
 KEY file instead. `Provider` is `tpm2` unless set.
 

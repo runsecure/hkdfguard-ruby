@@ -19,6 +19,18 @@ module HkdfGuardTest
       end
     end
 
+    # A ring over one fresh key at version 1 whose rotations and retirements a test drives with
+    # rotate: retention is 0, so a rotation retires every version already superseded, before it returns.
+    def retiring_ring
+      ring([1]).tap do |ring|
+        ring.send(:configure_ephemeral_key_creation, ->(algorithm) { key(algorithm) }, nil)
+        ring.send(:configure_ephemeral_key_retention, 0, [1])
+      end
+    end
+
+    # One scheduled rotation, as the ring's timer runs it.
+    def rotate(ring) = ring.send(:rotate_ephemeral_key)
+
     def key(algorithm = A::AeadAlgorithm::AES_256_GCM, dek = HkdfGuard::SecretBuffer.random(32))
       D::DataEncryptionKey.new(M::InMemoryCryptoProvider.send(:from_dek, algorithm, dek))
     end

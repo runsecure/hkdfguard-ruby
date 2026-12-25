@@ -71,7 +71,8 @@ vault = V::VaultClient.new(token_protector, V::VaultClientOptions.from_environme
 `VAULT_TOKEN`. It reads `ENV` unless you pass `env:`. A value that can't be used raises
 `HkdfGuard::FormatError`, whose message names the variable but never quotes it, since `VAULT_ADDR`
 can hold credentials. The options are a plain object: change what it read before you make the client,
-which copies them.
+which copies them. If the ring retires keys, pass `key_ring: key_ring` too; see "Keep the token current"
+below.
 
 `VaultClientOptions` also sets `request_timeout` (seconds, 60 by default, for the whole request
 including retries; 0 for none), `max_response_bytes` (16 MiB by default), `retry_options` (a
@@ -159,6 +160,21 @@ vault.token = login.auth.client_token
 For a token you already hold, `vault.token = token` protects it, keeps only the protected form and
 wipes the String you passed. `vault.protect_token(token)` gives the `StaticVaultToken` without setting
 it, for one request's options. `clear_token` removes it, for endpoints that need none.
+
+**Keep the token current.** A protected token is encrypted under the ring's key of the moment. A ring
+with ephemeral keys retires each key (about 48 hours after it was made, by default), and a token still
+under it stops decrypting: every request then raises `HkdfGuard::InvalidOperationError`. The client has
+no ring, so give the token yours, and it is encrypted again under every new key before the old one can
+retire:
+
+```ruby
+V::VaultClientOptions.from_environment(token_protector, key_ring: key_ring)             # VAULT_TOKEN
+vault.token = V::StaticVaultToken.protect(token_protector, token, key_ring: key_ring)   # a token you hold
+vault.token = login.auth.client_token.keep_current(token_protector, key_ring)           # a login's
+```
+
+`HashiCorpVaultSecretCache` does this itself for a `StaticVaultToken`. Your own provider must protect
+its token again as the ring rotates, or on each request.
 
 To log in, renew and replace tokens on your own schedule, implement `VaultTokenProvider`: its `token`
 method returns a token protected by the client's protector. The client asks it once per request.
@@ -317,7 +333,7 @@ end
 |---|---|---|
 | Tokens | Plain strings (`SetToken(string)`) | Protected by the token protector; decrypted only into the request's head, which is wiped once sent |
 | Login and wrapping tokens in responses | Strings | Protected as they're read, before parsing (`StaticVaultToken`); never a Ruby String |
-| A token lookup's `data.id` | The token | Overwritten with `*` before parsing |
+| A token lookup's `data.id`, or any `data.id` equal to a token the client holds | The token | Overwritten with `*` before parsing |
 | Address | Any scheme | `https`, or `http` on loopback; any other `http` needs `allow_unencrypted_http` |
 | Unix domain sockets | Yes | Yes (`unix:///path`, or `VAULT_AGENT_ADDR`) |
 | Redirects | Follows one, never `https` to `http`, to any host | Refused (`VaultRedirectError`) unless `follow_redirects` is set; then one 301, 302, 307 or 308, to the address's own origin or one in `redirect_hosts`, never `https` to `http`, and never to plain `http` off loopback |

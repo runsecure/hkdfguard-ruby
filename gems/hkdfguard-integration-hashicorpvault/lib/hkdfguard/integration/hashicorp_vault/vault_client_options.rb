@@ -105,7 +105,9 @@ module HkdfGuard
         # VAULT_CLIENT_KEY, VAULT_TLS_SERVER_NAME) and the retry ones (VAULT_RETRY_WAIT_MIN,
         # VAULT_RETRY_WAIT_MAX, VAULT_MAX_RETRIES). An empty variable is an unset one. Raises
         # FormatError for a value that can't be used; the message never quotes it.
-        def self.from_environment(token_protector = nil, env: ENV)
+        # key_ring: the ring token_protector is on; VAULT_TOKEN is then kept encrypted under its current
+        # key as it rotates (StaticVaultToken#keep_current). Pass it for a ring that retires keys.
+        def self.from_environment(token_protector = nil, env: ENV, key_ring: nil)
           options = new
           value = ->(name) { env[name].nil? || env[name].empty? ? nil : env[name] }
           %w[VAULT_ADDR VAULT_AGENT_ADDR].each do |name|
@@ -128,7 +130,7 @@ module HkdfGuard
             options.follow_redirects = false
           end
           read_namespace(options, value["VAULT_NAMESPACE"])
-          read_token(options, value["VAULT_TOKEN"], token_protector)
+          read_token(options, value["VAULT_TOKEN"], token_protector, key_ring)
           read_tls(options.tls, value)
           read_retry(options.retry_options, value)
           options
@@ -144,14 +146,14 @@ module HkdfGuard
           options.namespace = namespace
         end
 
-        def self.read_token(options, token, token_protector)
+        def self.read_token(options, token, token_protector, key_ring)
           return if token_protector.nil? || token.nil?
           unless VaultHttp.valid_token?(token)
             raise FormatError,
                   "VAULT_TOKEN isn't a token: printable ASCII, with no spaces."
           end
 
-          options.token = StaticVaultToken.protect(token_protector, token.dup)
+          options.token = StaticVaultToken.protect(token_protector, token.dup, key_ring: key_ring)
         end
 
         def self.read_tls(tls, value)

@@ -93,6 +93,8 @@ module HkdfGuard
         end
 
         # token (wiped) protected by the client's token protector, for #token= or a request's options.
+        # With a ring that retires keys, call keep_current on the result, or it stops decrypting when
+        # the key it was protected under retires.
         def protect_token(token) = StaticVaultToken.protect(@token_protector, token)
 
         # The token every request is made with: a VaultTokenProvider, or a token (wiped), protected now.
@@ -329,14 +331,14 @@ module HkdfGuard
         # Sends body (a String or nil) and reads the answer, as a VaultResponse or nil, within the
         # client's request_timeout.
         def send_bytes(method, path, body, query, options, data_type)
-          response, uri = send_core(method, path, body, query, options, deadline)
-          read_response(method, path, uri, response, data_type)
+          response, uri, sent_token = send_core(method, path, body, query, options, deadline)
+          read_response(method, path, uri, response, data_type, sent_token)
         rescue VaultTimeoutError
           raise VaultTimeoutError,
                 "Vault didn't answer #{method} #{path} within #{GoDuration.format(@options.request_timeout)}."
         end
 
-        def read_response(method, path, uri, response, data_type)
+        def read_response(method, path, uri, response, data_type, sent_token)
           check_length(method, path, response)
           unless success?(response.status) || path == HEALTH_PATH
             raise VaultResponseError.create(response.status, response.reason, response.body, method, uri)
@@ -344,7 +346,8 @@ module HkdfGuard
           return nil if response.body.empty?
 
           parsed = VaultJson.parse(response.body, @token_protector, "Vault's response to #{method} #{path}",
-                                   redact_lookup: token_lookup?(path))
+                                   redact_lookup: VaultJson.token_lookup?(uri),
+                                   held_tokens: -> { [sent_token, modifiers.token&.token].compact.uniq })
           return VaultResponse.read(parsed.value, data_type) if parsed.envelope
 
           VaultResponse.new(data: data_type ? data_type.from_json(parsed.value) : parsed.value)
@@ -368,12 +371,8 @@ module HkdfGuard
         # 2xx, or 304 (a conditional read's "not modified").
         def success?(status) = status.between?(200, 299) || status == 304
 
-        # auth/token/lookup and lookup-self, under any namespace prefix: the two that answer with the
-        # token itself, as data.id.
-        def token_lookup?(path) = path.end_with?("/auth/token/lookup", "/auth/token/lookup-self")
-
         # Sends the request, retrying and following a redirect as configured, and calls the response
-        # callbacks. Returns [response, the URI it answered].
+        # callbacks. Returns [response, the URI it answered, the protected token sent].
         def send_core(method, path, body, query, options, deadline)
           modifiers = self.modifiers.merge(options)
           uri = @transport.target_uri(path + query_string(query))
@@ -388,7 +387,7 @@ module HkdfGuard
             if target.nil?
               modifiers.response_callbacks.each { |callback| callback.call(request, response) }
               @replication_states&.record(response)
-              return [response, request.uri]
+              return [response, request.uri, protected_token]
             end
 
             redirects -= 1

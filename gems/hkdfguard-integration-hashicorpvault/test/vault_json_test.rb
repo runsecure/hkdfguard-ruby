@@ -73,6 +73,12 @@ class VaultJsonTest < Minitest::Test
     assert_equal "keep", parsed.value["data"]["nested"]["id"]
     assert_equal "top", parsed.value["id"]
     assert_equal "hvs.secret", parse(body).value["data"]["id"]
+    held = -> { [@protector.encrypt("hvs.secret"), "not a protected token"] }
+
+    assert_equal "**********", J.parse(body.b, @protector, "x", held_tokens: held).value["data"]["id"]
+    assert_equal "other", J.parse('{"data":{"id":"other"}}'.b, @protector, "x", held_tokens: held).value["data"]["id"]
+    J.parse('{"data":{"x":1}}'.b, @protector, "x", held_tokens: -> { flunk "asked for with no id" })
+
     assert_equal 5, parse('{"data":{"id":5}}', redact_lookup: true).value["data"]["id"]
     assert_equal "x", parse('{"data":"x"}', redact_lookup: true).value["data"]
   end

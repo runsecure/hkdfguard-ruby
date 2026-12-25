@@ -95,7 +95,9 @@ module HkdfGuard
       end
 
       # address: Vault's address, e.g. https://vault.example.com:8200 (VAULT_ADDR); https except on a
-      # loopback address. token_provider: a VaultTokenProvider. token_protector:
+      # loopback address. token_provider: a VaultTokenProvider; a StaticVaultToken is encrypted again
+      # each time key_ring rotates (StaticVaultToken#keep_current), so it outlives the key it was
+      # protected under, and any other provider keeps its own token current. token_protector:
       # key_ring.create_protector(TOKEN_PURPOSE). key_ring: supplies the key every fetched secret is
       # encrypted under; owned by the caller. options: HashiCorpVaultSecretCacheOptions, nil for the
       # defaults. logger, miss_lifetime, clock: as RemoteSecretCache's. Raises ArgumentError for an
@@ -120,6 +122,8 @@ module HkdfGuard
         @read_prefix = (v2 ? "#{options.mount_path}/data/" : "#{options.mount_path}/").freeze
         @data_path = (v2 ? %w[data data] : %w[data]).freeze
         @transport = Vault::HttpTransport.new(api_base, tls: options.tls, logger: logger)
+        # Without this, every fetch fails once the key the token was protected under retires.
+        token_provider.keep_current(token_protector, key_ring) if token_provider.is_a?(Vault::StaticVaultToken)
       end
 
       protected

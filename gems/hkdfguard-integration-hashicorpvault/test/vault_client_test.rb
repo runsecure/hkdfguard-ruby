@@ -145,6 +145,28 @@ class VaultClientTest < Minitest::Test
     assert_equal "*" * TOKEN.length, client(fake).read("auth/token/lookup-self").data["id"]
   end
 
+  # An unwrapped lookup's response, or one reached by another path: known by the token, not the path.
+  def test_a_held_token_returned_as_an_id_is_redacted_wherever_it_comes_from
+    fake = vault.json("GET", "/v1/other", { "data" => { "id" => TOKEN, "nested" => { "id" => "keep" } } })
+    data = client(fake).read("other").data
+
+    assert_equal ["*" * TOKEN.length, "keep"], [data["id"], data["nested"]["id"]]
+
+    fake.json("GET", "/v1/entity", { "data" => { "id" => "7d2e3179-f69b-450c-7179-ac8ee8bd8ca9" } })
+
+    assert_equal "7d2e3179-f69b-450c-7179-ac8ee8bd8ca9", client(fake).read("entity").data["id"]
+  end
+
+  def test_a_lookup_is_known_by_the_path_vault_would_read
+    lookup = ->(url) { HkdfGuard::Integration::HashiCorpVault::VaultJson.token_lookup?(URI(url)) }
+
+    ["https://v/v1/auth/token/lookup", "https://v/v1/ns/auth/token/lookup-self/", "https://v/v1/auth%2Ftoken/lookup",
+     "https://v/v1/auth/token/lookup?list=true"].each { |url| assert_equal [url, true], [url, lookup.call(url)] }
+    ["https://v/v1/auth/token/lookup-accessor", "https://v/v1/secret/lookup"].each do |url|
+      assert_equal [url, false], [url, lookup.call(url)]
+    end
+  end
+
   def test_unwrap
     fake = vault.on("PUT", "/v1/sys/wrapping/unwrap") do |request|
       ok("data" => { "token_seen" => request["x-vault-token"] }, "wrap_info" => nil)

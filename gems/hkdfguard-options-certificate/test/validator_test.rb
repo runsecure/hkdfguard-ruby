@@ -85,14 +85,33 @@ class CertificateOptionsValidatorTest < Minitest::Test
 
   def test_a_linux_provider_may_hold_hyphens_and_underscores
     %w[tpm2 pkcs11 my-provider my_provider].each do |provider|
-      assert_empty problems(linux: linux(provider: provider)), provider
+      assert_empty problems(linux: linux(provider: provider, key_uri: "pkcs11:object=k")), provider
+    end
+  end
+
+  # They would read a key in the clear from any file, around File.AllowUnprotectedPrivateKey.
+  def test_openssls_own_providers_are_refused
+    %w[default base legacy fips null Default].each do |provider|
+      problem = problems(linux: linux(provider: provider, key_uri: "pkcs11:object=k"))
+
+      assert_equal 1, problem.length
+      assert_match(/\ALinux.Provider '#{provider}' is one of OpenSSL's own, /, problem.first)
+    end
+  end
+
+  def test_a_linux_key_file_is_only_for_the_tpm2_provider
+    ["/etc/key.pem", "file:/etc/key.pem"].each do |uri|
+      assert_empty problems(linux: linux(provider: "tpm2", key_uri: uri))
+      assert_equal ["Linux.KeyUri may be a file path only with the tpm2 provider, for a TPM key blob; other " \
+                    "providers name the key with a URI (\"pkcs11:...\")."],
+                   problems(linux: linux(provider: "pkcs11", key_uri: uri))
     end
   end
 
   def test_a_linux_provider_must_be_a_providers_name
     [nil, "", "tpm2 ", "../tpm2", "tpm2;x", "é"].each do |provider|
       assert_equal ["Linux.Provider must be an OpenSSL provider's name - \"tpm2\" or \"pkcs11\" - not '#{provider}'."],
-                   problems(linux: linux(provider: provider)), provider.inspect
+                   problems(linux: linux(provider: provider, key_uri: "pkcs11:object=k")), provider.inspect
     end
   end
 

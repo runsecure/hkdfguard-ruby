@@ -7,7 +7,8 @@ module HkdfGuard
       # login, wrap_info.token for a wrapped response - are protected before the body is parsed: each is
       # unescaped straight from the body into a SecretBuffer, encrypted by the client's token protector,
       # and overwritten in the body with '*', so it never becomes a String. A token lookup's data.id,
-      # which repeats the token the caller holds, is overwritten with '*' before parsing too.
+      # which repeats the token the caller holds, is overwritten with '*' before parsing too, as is any
+      # other response's data.id equal to a token the client holds.
       module VaultJson
         Scanner = Cache::JsonScanner
         TOKEN_MEMBERS = { "auth" => "client_token", "wrap_info" => "token" }.freeze
@@ -20,17 +21,28 @@ module HkdfGuard
 
         module_function
 
+        # auth/token/lookup and lookup-self, under any namespace prefix: the two that answer with the
+        # token itself, as data.id. Judged by the URI the request was finally sent to, after any redirect,
+        # unescaped as Vault unescapes it: a path sent as one escaped segment ("auth%2Ftoken") reaches the
+        # same endpoint.
+        def token_lookup?(uri)
+          path = uri.path.b.gsub(/%\h\h/) { |escape| escape[1..].hex.chr }
+          path.match?(%r{/auth/token/lookup(?:-self)?/*\z})
+        end
+
         # Parses body (a binary String, wiped once read) into a Parsed, with auth.client_token and
         # wrap_info.token as StaticVaultTokens protected by token_protector; data.id is blanked when
-        # redact_lookup. what names the response in errors. Raises InvalidDataError when body isn't JSON,
-        # or holds a token that isn't one.
-        def parse(body, token_protector, what, redact_lookup: false)
+        # redact_lookup, and otherwise when it equals a token held_tokens returns: called only when the
+        # response has a data.id, for the client's protected tokens. what names the response in errors.
+        # Raises InvalidDataError when body isn't JSON, or holds a token that isn't one.
+        def parse(body, token_protector, what, redact_lookup: false, held_tokens: nil)
           scanner = Scanner.new(body)
-          tokens, envelope = if scanner.peek_kind == :object then protect_tokens(scanner, body, token_protector,
-                                                                                 redact_lookup)
+          ids = []
+          tokens, envelope = if scanner.peek_kind == :object then protect_tokens(scanner, body, token_protector, ids)
                              else [{}, false].tap { scanner.skip_value(0) }
                              end
           scanner.finish!
+          redact_ids(scanner, body, ids, token_protector, redact_lookup ? nil : held_tokens || -> { [] })
           value = JSON.parse(body.force_encoding(Encoding::UTF_8))
           # On json 2.x a repeated member's last value wins, which may not be the object the token came from.
           tokens.each do |(member, name), token|
@@ -97,8 +109,8 @@ module HkdfGuard
         end
 
         # Walks the top-level object: records which members make it an envelope, protects the tokens,
-        # and blanks a lookup's data.id. Returns [tokens by [member, name], envelope].
-        def protect_tokens(scanner, body, token_protector, redact_lookup)
+        # and adds each data.id string's range to ids. Returns [tokens by [member, name], envelope].
+        def protect_tokens(scanner, body, token_protector, ids)
           tokens = {}
           envelope = false
           scanner.each_member do |start, stop|
@@ -106,8 +118,8 @@ module HkdfGuard
             envelope ||= ENVELOPE_MEMBERS.include?(member)
             if TOKEN_MEMBERS.key?(member) && scanner.peek_kind == :object
               read_token(scanner, body, token_protector, member, tokens)
-            elsif redact_lookup && member == "data" && scanner.peek_kind == :object
-              redact_id(scanner, body)
+            elsif member == "data" && scanner.peek_kind == :object
+              read_ids(scanner, ids)
             else
               scanner.skip_value(1)
             end
@@ -130,14 +142,40 @@ module HkdfGuard
         end
         private_class_method :read_token
 
-        def redact_id(scanner, body)
+        def read_ids(scanner, ids)
           scanner.each_member(2) do |start, stop|
             next scanner.skip_value(2) unless scanner.name(start, stop) == "id" && scanner.peek_kind == :string
 
-            blank(body, *scanner.string_token)
+            ids << scanner.string_token
           end
         end
-        private_class_method :redact_id
+        private_class_method :read_ids
+
+        # Blanks every id with no held_tokens; otherwise those equal to one of the protected tokens it returns.
+        def redact_ids(scanner, body, ids, token_protector, held_tokens)
+          return if ids.empty?
+          return ids.each { |id| blank(body, *id) } if held_tokens.nil?
+
+          held_tokens.call.each do |protected_token|
+            token = VaultHttp.decrypt_token(token_protector, protected_token)
+            begin
+              ids.each { |id| blank(body, *id) if same?(scanner.copy_value(*id), token) }
+            ensure
+              token.close
+            end
+          rescue InvalidOperationError
+            next # one that doesn't decrypt is no token this client could have sent
+          end
+        end
+        private_class_method :redact_ids
+
+        # Whether id (a SecretBuffer, closed here) holds token's bytes.
+        def same?(id, token)
+          id.with_bytes { |bytes| token.with_bytes { |expected| bytes == expected } }
+        ensure
+          id.close
+        end
+        private_class_method :same?
 
         # A token's bytes (a SecretBuffer, wiped), protected; nil for an empty one.
         def protect(token, token_protector)

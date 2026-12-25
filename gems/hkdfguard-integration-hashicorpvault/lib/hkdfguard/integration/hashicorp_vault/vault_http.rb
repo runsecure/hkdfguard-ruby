@@ -220,6 +220,12 @@ module HkdfGuard
 
         def protected_decrypt(token_protector, protected_token)
           token_protector.decrypt_bytes(protected_token)
+        rescue KeyNotFoundError
+          raise InvalidOperationError,
+                "The Vault token provider returned a token protected under a key version the key ring no longer " \
+                "holds: retired since the token was protected, or from another ring. Protect it with " \
+                "StaticVaultToken.protect(token_protector, token, key_ring: key_ring), or call keep_current, so it " \
+                "is encrypted again as the ring rotates.", cause: nil
         rescue FormatError, CryptographicError, KeyError, ArgumentError
           raise InvalidOperationError,
                 "The Vault token provider returned a token that isn't protected by the token protector it was " \
