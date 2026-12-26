@@ -163,7 +163,8 @@ module HkdfGuard
         attr_accessor :key_path
         # The name of the secret, in the loader's password source, holding the key's password.
         attr_accessor :password_secret_name
-        # True accepts a private key file without a password: for development only.
+        # True accepts a private key file without a password: for development only. It has no effect when
+        # password_secret_name names one: the file must then be protected by it.
         attr_accessor :allow_unprotected_private_key
 
         def self.convert(attribute, name, value)

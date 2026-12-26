@@ -18,11 +18,42 @@ class KeyProtectionTest < Minitest::Test
       loader(passwords: Passwords.new("pfx" => "anything")).load(pfx_options(path))
     end
     assert_equal "The PKCS#12 file '#{path}' isn't protected by its password: it has no MAC, so its password " \
-                 "protects nothing that is checked. Export it again with a password, or set " \
-                 "File.AllowUnprotectedPrivateKey to accept it, for development only.", error.message
+                 "protects nothing that is checked. Export it again with a password, or leave " \
+                 "File.PasswordSecretName unset and set File.AllowUnprotectedPrivateKey to accept it, " \
+                 "for development only.", error.message
     loaded = loader.load(pfx_options(path, password_secret_name: nil, allow_unprotected_private_key: true))
 
     assert loaded.certificate.check_private_key(loaded.private_key)
+  end
+
+  def test_allowing_an_unprotected_pfx_doesnt_allow_one_a_password_is_named_for
+    pfx = HandBuiltPfx
+    bags = [pfx.key_bag(server.key), pfx.certificate_bag(server.certificate)]
+
+    { "no MAC" => pfx.der(bags), "in the clear" => pfx.der(bags, mac: true) }.each do |reason, der|
+      options = pfx_options(write("plain.p12", der), allow_unprotected_private_key: true)
+      error = assert_raises(HkdfGuard::CryptographicError) { loader(passwords: Passwords.new("pfx" => "pw")).load(options) }
+      assert_includes error.message, reason
+    end
+  end
+
+  # A key encrypted under the empty password is as good as in the clear.
+  def test_a_pfx_that_opens_with_no_password_gives_its_key_only_when_allowed
+    path = write("empty.p12", Certificates.key_store(server, "", []))
+    [false, true].each do |allowed|
+      options = pfx_options(path, password_secret_name: nil, allow_unprotected_private_key: allowed)
+      options.require_private_key = false
+      loaded = loader.load(options)
+
+      assert_equal server.certificate.to_der, loaded.certificate.to_der
+      assert_equal allowed, loaded.private_key?
+    end
+  end
+
+  def test_an_empty_password_secret_is_a_missing_password_not_the_empty_one
+    path = write("empty.p12", Certificates.key_store(server, "", []))
+
+    assert_raises(HkdfGuard::KeyNotFoundError) { loader(passwords: Passwords.new("pfx" => "")).load(pfx_options(path)) }
   end
 
   # Some OpenSSL versions (3.0) refuse a file without a MAC when given a password, others (3.5) open

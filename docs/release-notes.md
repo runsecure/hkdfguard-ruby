@@ -45,7 +45,9 @@ holds the DEK. Each key uses AES-256-GCM or ChaCha20-Poly1305.
 - `hkdfguard-options`, `-options-certificate`: settings read from configuration, validated; certificates
   from PKCS#12 and PEM files or a Linux OpenSSL provider (`tpm2`, `pkcs11`). A PEM certificate file
   (`File.Path`, `Linux.CertificateFile`) that holds a private key too is refused, as is a PKCS#12 file
-  without a MAC, even of certificates alone, unless `File.AllowUnprotectedPrivateKey` is set.
+  without a MAC, even of certificates alone, unless `File.AllowUnprotectedPrivateKey` is
+  set and no password is named. An empty password secret counts as missing, and a key under the empty
+  password is loaded only with that setting.
 - `hkdfguard-integration-hashicorpvault`, `-cache-hashicorpvault`: a Vault client and a KV cache. The
   cache keeps a `StaticVaultToken` encrypted under the ring's current key as it rotates; for the
   client, use `StaticVaultToken#keep_current` or pass `key_ring:`. A successful answer without Vault's

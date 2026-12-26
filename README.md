@@ -213,7 +213,8 @@ By design, besides the above:
 - A store's `Subject` matches ignoring the case of ASCII letters only, where .NET ignores case for
   every letter: `CN=apı.example.com` (dotless ı) doesn't match `CN=api.example.com` here.
 - A PKCS#12 file holding a private key must have a MAC and keep the key encrypted, and the key must be
-  its certificate's, unless `File.AllowUnprotectedPrivateKey` is set. A PEM key file opened with a
+  its certificate's, unless `File.AllowUnprotectedPrivateKey` is set and no password is
+  named. A PEM key file opened with a
   password must hold exactly one `ENCRYPTED PRIVATE KEY` block and no other private key.
 - The Vault client follows a redirect only to its address's own scheme, host and port, or to an origin
   in `redirect_hosts`; .NET follows one to any host. Its switches must be `true` or `false`, and

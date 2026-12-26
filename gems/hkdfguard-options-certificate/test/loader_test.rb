@@ -157,7 +157,7 @@ class CertificateOptionsLoaderTest < Minitest::Test
   def test_a_missing_password_or_no_password_source_is_refused
     path = pfx
     error = assert_raises(HkdfGuard::KeyNotFoundError) { loader(passwords: Passwords.new({})).load(pfx_options(path)) }
-    assert_equal "The password source holds no secret named 'pfx'.", error.message
+    assert_equal "The password source holds no secret named 'pfx', or it is empty.", error.message
 
     error = assert_raises(HkdfGuard::InvalidOperationError) { loader.load(pfx_options(path)) }
     assert_equal "The certificate's key file has a password, but the loader was given no password source to read it " \

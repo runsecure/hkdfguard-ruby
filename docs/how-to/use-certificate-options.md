@@ -136,7 +136,8 @@ certificate = loader.load(options)
 value, the other caches, and what can go wrong.
 
 `File.AllowUnprotectedPrivateKey` (`allow_unprotected_private_key: true`) accepts a key file without
-a password. It is for development only. Without it, a PKCS#12 file is refused unless it has a MAC and
+a password. It is for development only, and has no effect when `PasswordSecretName` names a password:
+the file must then be protected by it. Without it, a PKCS#12 file is refused unless it has a MAC and
 any key in it is encrypted - OpenSSL would otherwise open a file whose key sits in the clear with any
 password. That check reads the file before OpenSSL does, so it gives the same answer on every OpenSSL
 version. A PKCS#12 file of certificates alone needs a MAC too: without one, whoever can write the file

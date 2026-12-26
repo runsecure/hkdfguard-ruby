@@ -91,7 +91,7 @@ module HkdfGuard
         # Yields the file's password as a String wiped once the block returns, or nil when it has none
         # to read. A PKCS#12 file needs its password even for the certificate alone; a PEM certificate
         # without its key needs none.
-        def with_password(file, require_private_key, &)
+        def with_password(file, require_private_key)
           name = file.format == "Pkcs12" || require_private_key ? file.password_secret_name : nil
           return yield nil if name.nil?
 
@@ -100,13 +100,22 @@ module HkdfGuard
                                          "password source to read it from."
           end
           password = @passwords.decrypt_bytes(name)
-          raise KeyNotFoundError, "The password source holds no secret named '#{name}'." if password.nil?
+          raise missing_password(name) if password.nil?
 
           begin
-            password.with_bytes(&)
+            password.with_bytes do |bytes|
+              # An empty secret is a missing password, never the empty one: a key under that is unprotected.
+              raise missing_password(name) if bytes.empty?
+
+              yield bytes
+            end
           ensure
             password.close
           end
+        end
+
+        def missing_password(name)
+          KeyNotFoundError.new("The password source holds no secret named '#{name}', or it is empty.")
         end
 
         def from_file(file, require_private_key, password)
@@ -128,23 +137,29 @@ module HkdfGuard
           path = file.path
           read(path) do |contents|
             contents.with_bytes do |der|
-              refuse_unprotected(der, path) unless file.allow_unprotected_private_key
-              loaded_pkcs12(OpenSSL::PKCS12.new(der, password || ""), path)
+              allowed = file.allow_unprotected_private_key && file.password_secret_name.nil?
+              refuse_unprotected(der, path) unless allowed
+              loaded = loaded_pkcs12(OpenSSL::PKCS12.new(der, password || ""), path)
+              # Read for its certificate alone (validation requires a password or the setting when the key
+              # is needed), a file that opens with no password protects its key with nothing: left behind.
+              next loaded if file.password_secret_name || allowed
+
+              LoadedCertificate.new(loaded.certificate, nil, loaded.chain)
             end
           end
         rescue OpenSSL::PKCS12::PKCS12Error => e
           raise CryptographicError, pkcs12_problem(path, e.message)
         end
 
-        # A PKCS#12 file must have a MAC, and any key in it be encrypted; only
-        # File.AllowUnprotectedPrivateKey accepts one that isn't so.
+        # A PKCS#12 file must have a MAC, and any key in it be encrypted. File.AllowUnprotectedPrivateKey
+        # accepts one that isn't so, but never where a password is named: that says the file has one.
         def refuse_unprotected(der, path)
           reason = Pkcs12Protection.unprotected(der)
           return if reason.nil?
 
           raise CryptographicError, "The PKCS#12 file '#{path}' isn't protected by its password: #{reason}. Export " \
-                                    "it again with a password, or set File.AllowUnprotectedPrivateKey to accept it, " \
-                                    "for development only."
+                                    "it again with a password, or leave File.PasswordSecretName unset and set " \
+                                    "File.AllowUnprotectedPrivateKey to accept it, for development only."
         end
 
         # The store's certificate with its key: OpenSSL names as the certificate the one matching the
