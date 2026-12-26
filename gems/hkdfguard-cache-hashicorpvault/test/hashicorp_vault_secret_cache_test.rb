@@ -96,7 +96,7 @@ class HashiCorpVaultSecretCacheTest < Minitest::Test
   def test_a_missing_secret_is_missing_and_remembered
     fake = vault
     fake.on("GET", "/v1/secret/data/deleted") do
-      [404, {}, JSON.generate("data" => nil, "metadata" => { "deletion_time" => "2026-01-01T00:00:00Z" })]
+      [404, {}, JSON.generate("data" => { "data" => nil, "metadata" => { "version" => 2 } })]
     end
     cache = cache(fake)
 
@@ -139,6 +139,17 @@ class HashiCorpVaultSecretCacheTest < Minitest::Test
     assert_equal "Vault refused to read a secret: 400 Bad Request",
                  assert_raises(V::HttpRequestError) { cache.decrypt("bad") }.message
     assert_equal 4, fake.received.size
+  end
+
+  def test_a_404_that_isnt_vaults_is_an_error_not_a_missing_secret
+    long = JSON.generate("errors" => [], "x" => "a" * V::VaultHttp::MAX_ERROR_BODY_BYTES)
+    ["{}", '{"message":"no route"}', '{"data":{}}', '{"data":null,"metadata":{}}', "", "not found", long].each do |body|
+      fake = vault
+      fake.on("GET", "/v1/secret/data/app") { [404, {}, body] }
+
+      error = assert_raises(V::HttpRequestError, body[0, 40]) { cache(fake).decrypt("app") }
+      assert_equal "Vault refused to read a secret: 404 Not Found", error.message
+    end
   end
 
   def test_vaults_errors_are_told_without_the_secrets_name

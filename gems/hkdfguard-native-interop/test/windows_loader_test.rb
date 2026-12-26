@@ -131,7 +131,8 @@ class WindowsLoaderTest < Minitest::Test
       -> { @system.signature = [-2_146_762_496, nil] } => /\(WinVerifyTrust status 0x800B0100\)\.\z/,
       -> { @system.head = "not a PE file" } => /Could not read the PE header/,
       -> { @system.version = "0.9.3" } => /is HkdfGuard native library version 0.9.3/,
-      -> { @system.revocation = W::RevocationPolicy::CRYPT_REVOKED } => /has been revoked/
+      -> { @system.revocation = W::RevocationPolicy::CRYPT_REVOKED } => /has been revoked/,
+      -> { @system.revocation = -2_146_762_479 } => /explicitly distrusts/ # TRUST_E_EXPLICIT_DISTRUST
     }
     checks.each do |arrange, message|
       setup
@@ -335,10 +336,16 @@ class WindowsLoaderTest < Minitest::Test
 
   def test_revocation_policy
     assert W::RevocationPolicy.refuses?(W::RevocationPolicy::CERTIFICATE_REVOKED)
+    assert_equal 0x800B0111, W::RevocationPolicy::EXPLICIT_DISTRUST & 0xFFFFFFFF
+    assert W::RevocationPolicy.refuses?(W::RevocationPolicy::EXPLICIT_DISTRUST)
     refute W::RevocationPolicy.refuses?(0)
     W::RevocationPolicy.verify(PATH, 0)
     refused("'#{PATH}' is signed with a certificate that has been revoked; refusing to load it. Install a current " \
             "release.") { W::RevocationPolicy.verify(PATH, W::RevocationPolicy::CERTIFICATE_REVOKED) }
+    refused("'#{PATH}' is signed with a certificate this machine explicitly distrusts (it is in an Untrusted " \
+            "Certificates store); refusing to load it.") do
+      W::RevocationPolicy.verify(PATH, W::RevocationPolicy::EXPLICIT_DISTRUST)
+    end
   end
 
   def test_rights_constants

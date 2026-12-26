@@ -17,8 +17,9 @@ class KeyProtectionTest < Minitest::Test
     error = assert_raises(HkdfGuard::CryptographicError) do
       loader(passwords: Passwords.new("pfx" => "anything")).load(pfx_options(path))
     end
-    assert_equal "The PKCS#12 file '#{path}' has no MAC, so its password protects nothing. Export it again with a " \
-                 "password, or set File.AllowUnprotectedPrivateKey to accept it, for development only.", error.message
+    assert_equal "The PKCS#12 file '#{path}' isn't protected by its password: it has no MAC, so its password " \
+                 "protects nothing that is checked. Export it again with a password, or set " \
+                 "File.AllowUnprotectedPrivateKey to accept it, for development only.", error.message
     loaded = loader.load(pfx_options(path, password_secret_name: nil, allow_unprotected_private_key: true))
 
     assert loaded.certificate.check_private_key(loaded.private_key)
@@ -34,32 +35,36 @@ class KeyProtectionTest < Minitest::Test
     error = assert_raises(HkdfGuard::CryptographicError) do
       OpenSSL::PKCS12.stub(:new, refuse) { loader(passwords: Passwords.new("pfx" => "anything")).load(pfx_options(path)) }
     end
-    assert_match(/\AThe PKCS#12 file '.*plain.p12' has no MAC, so its password protects nothing\./, error.message)
+    assert_match(/\AThe PKCS#12 file '.*plain.p12' isn't protected by its password: it has no MAC/, error.message)
   end
 
-  def test_a_pfx_of_certificates_alone_needs_no_mac
+  # Without a MAC, whoever can write the file can put other certificates in it: a password named for it
+  # or not, .NET's loader refuses it too.
+  def test_a_pfx_of_certificates_alone_needs_a_mac
     pfx = HandBuiltPfx
     path = write("certs.p12", pfx.der([pfx.certificate_bag(server.certificate)]))
-    options = pfx_options(path, password_secret_name: nil)
+
+    [nil, "pfx"].each do |name|
+      options = pfx_options(path, password_secret_name: name)
+      options.require_private_key = false
+      error = assert_raises(HkdfGuard::CryptographicError) { loader(passwords: Passwords.new("pfx" => "pw")).load(options) }
+      assert_match(/isn't protected by its password: it has no MAC/, error.message)
+    end
+
+    options = pfx_options(path, password_secret_name: nil, allow_unprotected_private_key: true)
     options.require_private_key = false
 
     assert_equal server.certificate.to_der, loader.load(options).certificate.to_der
   end
 
-  def test_a_structure_the_check_cant_read_is_refused_only_when_openssl_finds_a_key_in_it
-    path = write("odd.p12", "not der")
-    keyless = Struct.new(:certificate, :key, :ca_certs).new(server.certificate, nil, nil)
-    keyed = Struct.new(:certificate, :key, :ca_certs).new(server.certificate, server.key, nil)
-    options = pfx_options(path, password_secret_name: nil)
+  def test_what_isnt_a_pkcs12_file_is_refused_before_openssl_reads_it
+    options = pfx_options(write("odd.p12", "not der"), password_secret_name: nil)
     options.require_private_key = false
 
-    loaded = OpenSSL::PKCS12.stub(:new, keyless) { loader.load(options) }
-
-    assert_equal server.certificate.to_der, loaded.certificate.to_der
     error = assert_raises(HkdfGuard::CryptographicError) do
-      OpenSSL::PKCS12.stub(:new, keyed) { loader.load(options) }
+      OpenSSL::PKCS12.stub(:new, ->(*) { flunk "OpenSSL read it" }) { loader.load(options) }
     end
-    assert_match(/isn't a PKCS#12 structure this can check\. Export it again/, error.message)
+    assert_match(/it isn't a PKCS#12 file\. Export it again/, error.message)
   end
 
   def test_a_pfx_with_its_key_in_the_clear_is_refused_even_with_a_mac
@@ -70,7 +75,7 @@ class KeyProtectionTest < Minitest::Test
     error = assert_raises(HkdfGuard::CryptographicError) do
       OpenSSL::PKCS12.stub(:new, store) { loader(passwords: Passwords.new("pfx" => "pw")).load(pfx_options(path)) }
     end
-    assert_match(/\AThe PKCS#12 file '.*clear.p12' holds its private key unencrypted\. Export it again/, error.message)
+    assert_match(/clear.p12' isn't protected by its password: it holds a private key in the clear/, error.message)
   end
 
   def test_a_plain_key_is_refused_when_a_password_is_named

@@ -93,13 +93,14 @@ its own package, and called through Fiddle (Ruby's standard library; not the `ff
 extension would load from a usually user-writable gem directory before any check runs). The library is
 opened only by its absolute path, and only after `hkdfguard-native-interop` has verified it:
 
-- **macOS** (Apple silicon, 13 or later): `/Library/Application Support/HkdfGuard/v1/libhkdfguard.dylib`,
-  else the per-user install. Owner and permissions of the file and every folder above it, no
-  injecting or substituting `DYLD_*` variable (`DYLD_LIBRARY_PATH` included, whatever it holds) in the
-  environment the process started with (`sysctl KERN_PROCARGS2`, read when the gem is required; if it
-  can't be read, or was overwritten by a process title change, the load is refused) or in the current
-  one, the HkdfGuard team's Developer ID signature and its revocation, version 0.9.4 or later, and, once
-  loaded, that the image dyld mapped is the file checked.
+- **macOS** (Apple silicon, 13 or later):
+  `/Library/Application Support/HkdfGuard/v1/libhkdfguard.dylib`, else the per-user install. Owner and
+  permissions of the file and every folder above it, no injecting or substituting `DYLD_*` variable
+  (`DYLD_LIBRARY_PATH` and the `DYLD_FALLBACK_*` ones included, whatever they hold) in the
+  environment the process started with (`sysctl KERN_PROCARGS2`, read when the gem is required; if
+  it can't be read, or was overwritten by a process title change, the load is refused) or in the
+  current one, the HkdfGuard team's Developer ID signature and its revocation, version 0.9.4 or
+  later, and, once loaded, that the image dyld mapped is the file checked.
 - **Linux**: `libhkdfguard.so.1` in the multiarch directory or `/usr/lib64`. Root ownership of every
   path walked, `LD_LIBRARY_PATH`/`LD_PRELOAD`/`LD_AUDIT` in the environment the process started with
   (`/proc/self/environ`, read when the gem is required; if it can't be read, or was overwritten, the
@@ -108,10 +109,11 @@ opened only by its absolute path, and only after `hkdfguard-native-interop` has 
   directory), every object the dynamic linker would load (asked in list mode, which runs none of them),
   and after loading, every object it did load. Require the HkdfGuard gems before changing the process
   title (`Process.setproctitle`, `$0 =`).
-- **Windows**: `%ProgramFiles%\HkdfGuard\v1\HkdfGuard.dll`, its ACLs, publisher signature, PE header
-  and version, with imports from System32 only. The decision logic is tested on every OS, and the
-  Windows system calls themselves (here, in `TrustedFile` and in `SessionMemory`) are tested on
-  Windows, against an installed native library.
+- **Windows**: `%ProgramFiles%\HkdfGuard\v1\HkdfGuard.dll`, its ACLs, publisher signature (refused
+  if its certificate is revoked or explicitly distrusted), PE header and version, with imports from
+  System32 only. The decision logic is tested on every OS, and the Windows system calls themselves
+  (here, in `TrustedFile` and in `SessionMemory`) are tested on Windows, against an installed native
+  library.
 
 Any failed check raises; there is no fallback and no override. Calls that need a KEK work only for a
 service provisioned beforehand. `HkdfGuard::Native::Interop::ProcessHardening.apply` opts the whole

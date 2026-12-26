@@ -11,7 +11,8 @@ module HkdfGuard
       # (trust_store_file) in place of the PEM CA certificates, a client key store (client_key_store_file)
       # in place of the PEM client certificate and key. A store's password is held only protected, by a
       # protector on the key ring (key_ring.create_protector(PASSWORD_PURPOSE), set as
-      # password_protector): it is decrypted only while the store is read, and wiped at once.
+      # password_protector): it is decrypted only while the store is read, and wiped at once. A store its
+      # password doesn't protect - one with no MAC, or a private key in the clear - is refused.
       #
       # Every file named here - the CA certificate file, each file in the CA directory, the client
       # certificate and key, and both key stores - is read through TrustedFile with file_trust: refused
@@ -88,8 +89,8 @@ module HkdfGuard
         # The settings a connection is made with, read now: every file, key and key store. logger is
         # warned when certificate verification is turned off. Raises ArgumentError when a certificate,
         # key or key store can't be read; a client certificate has no key or a key no certificate; a key
-        # store has no password, or one password_protector didn't protect; or a key store is combined
-        # with the PEM it replaces.
+        # store has no password, one password_protector didn't protect, or one that doesn't protect the
+        # store; or a key store is combined with the PEM it replaces.
         def settings(logger = nil)
           unless [true, false, nil].include?(insecure_skip_verify)
             raise ArgumentError, "insecure_skip_verify must be true or false, not a #{insecure_skip_verify.class}."
@@ -248,7 +249,10 @@ module HkdfGuard
           password = decrypt_password(protected_password, what)
           begin
             read_trusted(file, MAX_KEY_STORE_BYTES) do |contents|
-              contents.with_bytes { |der| password.with_bytes { |text| OpenSSL::PKCS12.new(der, text) } }
+              contents.with_bytes do |der|
+                refuse_unprotected(der, file, what)
+                password.with_bytes { |text| OpenSSL::PKCS12.new(der, text) }
+              end
             end
           rescue OpenSSL::PKCS12::PKCS12Error => e
             # A wrong password is reported as a PKCS12Error.
@@ -256,6 +260,14 @@ module HkdfGuard
           ensure
             password.close
           end
+        end
+
+        # Checked before OpenSSL opens the store, which may accept one its password doesn't protect.
+        def refuse_unprotected(der, file, what)
+          reason = Pkcs12Protection.unprotected(der)
+          return if reason.nil?
+
+          raise ArgumentError, "Could not read the #{what} #{file}: it isn't protected by its password: #{reason}"
         end
 
         def decrypt_password(protected_password, what)

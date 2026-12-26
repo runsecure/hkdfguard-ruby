@@ -110,7 +110,9 @@ A PEM certificate needs a separate key file, which must be encrypted PKCS#8 (`--
 PRIVATE KEY-----`). Convert a plain or traditional key with
 `openssl pkcs8 -topk8 -v2 aes-256-cbc -in tls-plain.key -out tls.key`. A PEM certificate loaded with
 `require_private_key: false` needs neither a key nor a password. The certificate file may hold the
-chain after the certificate, and may be DER instead of PEM.
+chain after the certificate, and may be DER instead of PEM. It may not hold a private key, encrypted or
+not: a combined certificate-and-key PEM is refused with `HkdfGuard::CryptographicError`, whether or not
+the key is required. The same goes for `Linux.CertificateFile`.
 
 The password is a secret in the protected cache given to the loader as `passwords:`, never a
 configuration value in plain text. The loader decrypts it into a `SecretBuffer`, opens the key with
@@ -134,10 +136,11 @@ certificate = loader.load(options)
 value, the other caches, and what can go wrong.
 
 `File.AllowUnprotectedPrivateKey` (`allow_unprotected_private_key: true`) accepts a key file without
-a password. It is for development only. Without it, a PKCS#12 file holding a private key is refused
-unless it has a MAC and its key is encrypted - OpenSSL would otherwise open a file whose key sits in
-the clear with any password. That check reads the file before OpenSSL does, so it gives the same
-answer on every OpenSSL version. A PKCS#12 file of certificates alone needs no MAC. A PEM key file is
+a password. It is for development only. Without it, a PKCS#12 file is refused unless it has a MAC and
+any key in it is encrypted - OpenSSL would otherwise open a file whose key sits in the clear with any
+password. That check reads the file before OpenSSL does, so it gives the same answer on every OpenSSL
+version. A PKCS#12 file of certificates alone needs a MAC too: without one, whoever can write the file
+can swap the certificates. A PEM key file is
 refused unless it holds exactly one `ENCRYPTED PRIVATE KEY` block and no other private key; only that
 block is given to OpenSSL. Either way, the key must be the certificate's private key: a public key in
 the key file is refused with `HkdfGuard::CryptographicError`.

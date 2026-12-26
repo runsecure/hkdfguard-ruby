@@ -233,6 +233,27 @@ class CertificateOptionsLoaderTest < Minitest::Test
 
   # PEM
 
+  # Every label a private key goes by, before or after the certificate, whether or not a key is wanted.
+  def test_a_pem_certificate_file_that_holds_a_private_key_is_refused
+    keys = [server.key.private_to_pem, server.key.private_to_pem("aes-256-cbc", "pem-pass"), server.key.to_pem, tpm_key,
+            "-----BEGIN RSA PRIVATE KEY-----\ndamaged"]
+    keys.flat_map { |key| [server.pem + key, "#{key}\n#{server.pem}"] }.product([true, false]) do |pem, required|
+      options = pem_options(server.key.private_to_pem, password_secret_name: nil, require_private_key: required)
+      write("server.pem", pem)
+
+      error = assert_raises(HkdfGuard::CryptographicError, pem) { loader.load(options) }
+      assert_equal "File.Path holds a private key. Give the certificate alone there, and the key in its own file or " \
+                   "provider.", error.message
+    end
+  end
+
+  def test_a_certificate_file_that_only_mentions_a_private_key_is_read
+    options = pem_options(nil, password_secret_name: nil, require_private_key: false)
+    write("server.pem", "PRIVATE KEY is elsewhere\n#{server.pem}-----BEGIN unfinished")
+
+    assert_equal server.certificate.to_der, loader.load(options).certificate.to_der
+  end
+
   def test_a_pem_certificate_with_an_encrypted_key_is_opened_with_its_password
     key = server.key.private_to_pem("aes-256-cbc", "pem-pass")
     passwords = Passwords.new("pem" => "pem-pass")
@@ -328,6 +349,17 @@ class CertificateOptionsLoaderTest < Minitest::Test
                                                 key_uri: key_uri || linux_path(write("tpm.key", tpm_key)),
                                                 certificate_file: linux_path(write("server.pem", server.pem)))
     )
+  end
+
+  def test_a_provider_certificate_file_that_holds_a_private_key_is_refused
+    [true, false].each do |required|
+      options = linux_options(require_private_key: required)
+      write("server.pem", server.pem + server.key.private_to_pem)
+
+      error = assert_raises(HkdfGuard::CryptographicError) { loader(platform: :linux).load(options) }
+      assert_equal "Linux.CertificateFile holds a private key. Give the certificate alone there, and the key in its " \
+                   "own file or provider.", error.message
+    end
   end
 
   # A TPM 2.0 key file as tpm2-openssl writes one, as far as the loader looks: the SEQUENCE and the key's type.

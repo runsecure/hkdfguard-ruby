@@ -282,7 +282,9 @@ class MacOsLoaderTest < Minitest::Test
   # Shadowing
 
   def test_every_injecting_dyld_variable_is_refused
-    assert_includes L::REFUSED_DYLD_VARIABLES, "DYLD_LIBRARY_PATH"
+    %w[DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH DYLD_FALLBACK_FRAMEWORK_PATH].each do |name|
+      assert_includes L::REFUSED_DYLD_VARIABLES, name
+    end
     L::REFUSED_DYLD_VARIABLES.each do |name|
       refused("#{name} is set, so dyld may inject code into this process or substitute a library the HkdfGuard " \
               "native library uses; refusing to load it. Unset #{name}.") do

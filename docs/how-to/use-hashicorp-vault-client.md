@@ -136,6 +136,10 @@ tls = V::VaultTlsOptions.new(
 )
 ```
 
+A trust store or client key store its password doesn't protect is refused with an `ArgumentError`: one
+with no MAC, even if it holds only certificates, or one with a private key in the clear. Export it again
+with a password (`openssl pkcs12 -export`, `keytool`).
+
 `insecure_skip_verify` (`VAULT_SKIP_VERIFY`) accepts any certificate Vault presents, and is logged
 whenever it is used. It is for a throwaway dev server only. The secret cache takes the same
 `VaultTlsOptions` through its own `tls` option.
@@ -384,13 +388,13 @@ default, or `V1`), `namespace`, `timeout` (seconds per attempt, 30 by default), 
 the cache follows no redirect.
 
 A secret that doesn't exist, or has no such key, reads as `nil`, and the miss is remembered for 30
-seconds. Any other refusal raises `HttpRequestError` with Vault's status, and a successful answer
-without Vault's `data` object (for KV version 2, the `metadata` object in it) raises
-`HkdfGuard::InvalidDataError` rather than reading as `nil`. A cached value is kept
-until the ring retires the key it was encrypted under; build a new cache to pick up a changed secret
-sooner. The cache works anywhere a protected cache does, such as
-[resolving configuration templates](resolve-configuration-templates.md) or as a certificate
-password source.
+seconds. A 404 counts as that only when it is Vault's own: an empty `errors` list, or a deleted
+version's `metadata`. Any other refusal, a proxy's 404 included, raises `HttpRequestError` with the
+status, and a successful answer without Vault's `data` object (for KV version 2, the `metadata`
+object in it) raises `HkdfGuard::InvalidDataError` rather than reading as `nil`. A cached value is
+kept until the ring retires the key it was encrypted under; build a new cache to pick up a changed
+secret sooner. The cache works anywhere a protected cache does, such as [resolving configuration
+templates](resolve-configuration-templates.md) or as a certificate password source.
 
 ## Regenerate from a newer spec, or for other endpoints
 

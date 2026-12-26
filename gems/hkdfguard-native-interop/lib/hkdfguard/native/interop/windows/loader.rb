@@ -6,17 +6,25 @@ module HkdfGuard
       # Windows: the library is loaded from its one installed location and nowhere else.
       module Windows
         # Which results of the revocation-enforcing WinVerifyTrust call refuse the library: only a
-        # definite revocation. Unreachable revocation servers let the load continue.
+        # definite revocation, or a certificate in the machine's Untrusted Certificates store. Unreachable
+        # revocation servers let the load continue.
         module RevocationPolicy
           CERTIFICATE_REVOKED = -2_146_762_484 # 0x800B010C CERT_E_REVOKED
           CRYPT_REVOKED = -2_146_885_616       # 0x80092010 CRYPT_E_REVOKED
+          EXPLICIT_DISTRUST = -2_146_762_479   # 0x800B0111 TRUST_E_EXPLICIT_DISTRUST
 
           module_function
 
-          def refuses?(status) = [CERTIFICATE_REVOKED, CRYPT_REVOKED].include?(status)
+          def refuses?(status) = [CERTIFICATE_REVOKED, CRYPT_REVOKED, EXPLICIT_DISTRUST].include?(status)
 
           def verify(path, status)
             return unless refuses?(status)
+
+            if status == EXPLICIT_DISTRUST
+              raise SecurityCheckError,
+                    "'#{path}' is signed with a certificate this machine explicitly distrusts (it is in an Untrusted " \
+                    "Certificates store); refusing to load it."
+            end
 
             raise SecurityCheckError,
                   "'#{path}' is signed with a certificate that has been revoked; refusing to load it. Install a " \
@@ -44,8 +52,8 @@ module HkdfGuard
         #    HkdfGuard's Artifact Signing profile, whose validated chain ends at the pinned root.
         # 5. Its (signed) PE header marks it a DLL for this process's architecture.
         # 6. Its (signed) version resource is at least 0.9.4.
-        # 7. No certificate in the chain revoked: checked last, network allowed, refused only on a
-        #    definite revocation.
+        # 7. No certificate in the chain revoked or explicitly distrusted: checked last, network allowed,
+        #    refused only on a definite answer.
         # Its imports are then resolved from System32 only, and the module Windows mapped must be the
         # verified file. Any failed check raises; there is no fallback and no override.
         class Loader

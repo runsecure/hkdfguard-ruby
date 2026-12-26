@@ -199,6 +199,25 @@ class VaultTlsOptionsTest < Minitest::Test
     end
   end
 
+  # OpenSSL is never reached: a store its password doesn't protect is refused whatever it would do.
+  def test_stores_their_password_doesnt_protect_are_refused
+    pfx = VaultTest::HandBuiltPfx
+    no_mac = write("no-mac.p12", pfx.der([pfx.certificate_bag(Certs.ca.certificate)]))
+    clear = write("clear.p12", pfx.der([pfx.nested([pfx.key_bag(Certs.client.key)])], mac: true))
+    reasons = { no_mac => "it has no MAC, so its password protects nothing that is checked",
+                clear => "it holds a private key in the clear (a keyBag), not encrypted under its password" }
+    given = { password_protector: @protector }
+
+    OpenSSL::PKCS12.stub(:new, ->(*) { flunk "OpenSSL opened it" }) do
+      reasons.each do |store, reason|
+        assert_equal "Could not read the trust store #{store}: it isn't protected by its password: #{reason}",
+                     refusal(options(trust_store_file: store, trust_store_password: password, **given))
+        assert_equal "Could not read the client key store #{store}: it isn't protected by its password: #{reason}",
+                     refusal(options(client_key_store_file: store, client_key_store_password: password, **given))
+      end
+    end
+  end
+
   def test_skip_verify_and_server_name
     logger = HkdfGuardTest::RecordingLogger.new
     settings = O.new(insecure_skip_verify: true, server_name: "vault.internal").settings(logger)

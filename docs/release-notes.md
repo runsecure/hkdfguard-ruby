@@ -18,8 +18,11 @@ holds the DEK. Each key uses AES-256-GCM or ChaCha20-Poly1305.
 - **Third-party gems within a major version:** `fiddle` 1.x (from 1.1), `json` 2.7 to 3.x, `logger`
   1.x (from 1.6), `openssl` 3.2 to 4.x, `opentelemetry-api` 1.x (from 1.4), and for the AWS cache
   `aws-sdk-secretsmanager` 1.x (from 1.100). A later major version needs a later HkdfGuard release.
-- **The native library 0.9.4 or later** on every host that opens key files: macOS (Apple silicon,
-  13 or later), Linux and Windows. The loaders refuse anything older.
+- **The native library 0.9.4 or later** on every host that opens key files: macOS (Apple silicon, 13
+  or later), Linux and Windows. The loaders refuse anything older. The macOS loader also refuses to
+  load with any `DYLD_*` variable set that could redirect it, the two `DYLD_FALLBACK_*` ones
+  included, and the Windows loader a library signed with a certificate that is revoked or in an
+  Untrusted Certificates store.
 - **Key files beneath a key file root**, as the native library's policy requires: on macOS
   `/Library/Application Support/HkdfGuard/keys`, on Linux `/etc/hkdfguard/keys` or
   `/var/lib/hkdfguard/keys`, and on Windows `%SystemDrive%\HkdfGuardKeys`, unless the policy names
@@ -40,12 +43,17 @@ holds the DEK. Each key uses AES-256-GCM or ChaCha20-Poly1305.
 - `hkdfguard-cache`, `-cache-jsonsecretsfile`: protected caches, file-per-secret and JSON secrets files.
 - `hkdfguard-encryptedconfiguration`: `ProtectedConfiguration` over a Hash, `ENV` or YAML.
 - `hkdfguard-options`, `-options-certificate`: settings read from configuration, validated; certificates
-  from PKCS#12 and PEM files or a Linux OpenSSL provider (`tpm2`, `pkcs11`).
+  from PKCS#12 and PEM files or a Linux OpenSSL provider (`tpm2`, `pkcs11`). A PEM certificate file
+  (`File.Path`, `Linux.CertificateFile`) that holds a private key too is refused, as is a PKCS#12 file
+  without a MAC, even of certificates alone, unless `File.AllowUnprotectedPrivateKey` is set.
 - `hkdfguard-integration-hashicorpvault`, `-cache-hashicorpvault`: a Vault client and a KV cache. The
   cache keeps a `StaticVaultToken` encrypted under the ring's current key as it rotates; for the
   client, use `StaticVaultToken#keep_current` or pass `key_ring:`. A successful answer without Vault's
   `data` object (for KV version 2, its `metadata` object) raises `InvalidDataError` rather than reading
   as a missing secret, so a collection never answers with a later source's value instead.
+  Likewise a 404 is a missing secret only when it is Vault's: an empty `errors` list, or a deleted
+  version's `metadata`. A proxy's 404 raises `HttpRequestError`. A PKCS#12 trust store or client key
+  store without a MAC, or with a private key in the clear, is refused.
 - `hkdfguard-cache-awssecretsmanager`, `-cache-azurekeyvault`, `-cache-googlesecretmanager`: caches
   over the cloud secret stores.
 - `hkdfguard-integration-configurationresolver`: `${name}` templates resolved from the caches.

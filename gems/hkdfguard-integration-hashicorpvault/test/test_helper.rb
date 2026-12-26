@@ -10,6 +10,7 @@ require "hkdfguard/integration/hashicorp_vault"
 require_relative "../../../test/support/secrets"
 require_relative "../../../test/support/trusted_folder"
 require_relative "../../../test/support/certificates"
+require_relative "../../../test/support/hand_built_pfx"
 require_relative "../../../test/support/fake_vault"
 
 module VaultTest
@@ -17,6 +18,7 @@ module VaultTest
   S = HkdfGuardTest::Secrets
   Certs = HkdfGuardTest::Certificates
   FakeVault = HkdfGuardTest::FakeVault
+  HandBuiltPfx = HkdfGuardTest::HandBuiltPfx
 
   TOKEN = "hvs.CAESIJ-test-token"
 

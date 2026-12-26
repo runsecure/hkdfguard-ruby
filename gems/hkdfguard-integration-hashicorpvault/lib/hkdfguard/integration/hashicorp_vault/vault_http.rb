@@ -182,14 +182,16 @@ module HkdfGuard
         end
 
         # The errors Vault listed in an error response body: its "errors" array, each as text (a string
-        # as it is, anything else as its JSON); empty if it has none; nil if the body isn't a JSON object
-        # - a proxy's page, say - or is longer than MAX_ERROR_BODY_BYTES.
+        # as it is, anything else as its JSON); empty if the array is, or if there is none and the body is
+        # a KV version 2 answer for a deleted version (a "data" object holding "metadata"); nil for
+        # anything else - a proxy's page or its JSON ({}, {"message":"no route"}), which must not read as
+        # Vault's "nothing here" - or a body longer than MAX_ERROR_BODY_BYTES.
         def read_errors(body)
           return nil if body.nil? || body.bytesize > MAX_ERROR_BODY_BYTES
 
           root = JSON.parse(body.b.force_encoding(Encoding::UTF_8))
           return nil unless root.is_a?(Hash)
-          return [] unless root.key?("errors")
+          return kv_v2_version?(root) ? [] : nil unless root.key?("errors")
 
           errors = root["errors"]
           if errors.is_a?(Array)
@@ -197,6 +199,13 @@ module HkdfGuard
           end
         rescue JSON::ParserError, EncodingError
           nil
+        end
+
+        # Whether root is KV version 2's answer for a deleted or destroyed latest version:
+        # {"data":{"data":null,"metadata":{...}}}.
+        def kv_v2_version?(root)
+          data = root["data"]
+          data.is_a?(Hash) && data["metadata"].is_a?(Hash)
         end
 
         # The token protected_token holds, decrypted with token_protector into a SecretBuffer the caller

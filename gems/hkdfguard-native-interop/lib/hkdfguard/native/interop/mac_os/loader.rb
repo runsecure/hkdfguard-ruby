@@ -42,7 +42,8 @@ module HkdfGuard
           # signature is verified, would still be what dyld loads.
           REFUSED_DYLD_VARIABLES = %w[DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH DYLD_FRAMEWORK_PATH
                                       DYLD_VERSIONED_LIBRARY_PATH DYLD_VERSIONED_FRAMEWORK_PATH
-                                      DYLD_IMAGE_SUFFIX].freeze
+                                      DYLD_IMAGE_SUFFIX DYLD_FALLBACK_LIBRARY_PATH
+                                      DYLD_FALLBACK_FRAMEWORK_PATH].freeze
           ENOENT = 2
           ENOTDIR = 20
 

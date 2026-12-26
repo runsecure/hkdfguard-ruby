@@ -167,7 +167,10 @@ class VaultHttpTest < Minitest::Test
 
   def test_read_errors
     assert_equal ["a", "1", '{"b":2}'], H.read_errors('{"errors":["a",1,{"b":2}]}')
-    assert_empty H.read_errors('{"data":{}}')
+    assert_empty H.read_errors('{"errors":[]}')
+    assert_empty H.read_errors('{"data":{"data":null,"metadata":{"deletion_time":"2026-01-01T00:00:00Z"}}}')
+    ["{}", '{"message":"no route"}', '{"data":{}}', '{"data":null}', '{"data":[]}', '{"data":{"metadata":null}}',
+     '{"data":null,"metadata":{}}'].each { |body| assert_nil H.read_errors(body), body }
     assert_nil H.read_errors('{"errors":"x"}')
     assert_nil H.read_errors("[]")
     assert_nil H.read_errors("<html>")

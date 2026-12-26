@@ -66,12 +66,13 @@ module HkdfGuard
     # matches them. A path that isn't one - segments of ASCII letters, digits, '-', '_' and '.', no
     # segment "." or "..", at most MAX_SECRET_NAME_LENGTH characters - is reported missing without a call.
     #
-    # A secret that doesn't exist (404 with no errors), whose latest version is deleted or destroyed,
-    # or that has no such key, is reported missing. Any other answer (403, a 404 naming an error, Vault
-    # sealed or unreachable) raises an Integration::HashiCorpVault::HttpRequestError carrying Vault's
-    # status and errors, and a success without Vault's data object (for KV version 2, its metadata
-    # object) raises InvalidDataError; a token provider's failure propagates as it is. A transient failure is first
-    # retried retry_count times (see HashiCorpVaultSecretCacheOptions).
+    # A secret that doesn't exist (404 with an empty error list), whose latest version is deleted or
+    # destroyed, or that has no such key, is reported missing. Any other answer (403, a 404 naming an
+    # error or that isn't Vault's, Vault sealed or unreachable) raises an
+    # Integration::HashiCorpVault::HttpRequestError carrying Vault's status and errors, and a success
+    # without Vault's data object (for KV version 2, its metadata object) raises InvalidDataError; a token
+    # provider's failure propagates as it is. A transient failure is first retried retry_count times (see
+    # HashiCorpVaultSecretCacheOptions).
     #
     # Authentication isn't the cache's: every fetch asks its token provider for a token, handed over
     # protected by the cache's token protector (key_ring.create_protector(TOKEN_PURPOSE)); a fetch given
@@ -188,8 +189,8 @@ module HkdfGuard
 
       # An error response holds no secret: read as Vault's error list. Nothing at the path is a 404
       # with an empty error list - or, for a KV version 2 secret whose latest version is deleted, its
-      # metadata and none. A 404 naming an error (no such mount) or that isn't Vault's JSON (a proxy's
-      # page) is a failure.
+      # metadata and none. A 404 naming an error (no such mount) or that isn't Vault's (a proxy's page,
+      # or its JSON) is a failure.
       def refuse(path, response)
         errors = Vault::VaultHttp.read_errors(response.body)
         ArrayUtility.zero_memory(response.body)
