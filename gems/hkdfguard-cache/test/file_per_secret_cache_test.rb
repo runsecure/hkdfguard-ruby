@@ -127,6 +127,24 @@ class FilePerSecretCacheTest < Minitest::Test
     assert_equal "fixed", c.decrypt("copy")
   end
 
+  def test_files_whose_names_differ_only_in_case_are_refused
+    secret("db-password", "one")
+    skip "This folder's filesystem ignores case." if File.exist?(File.join(@dir, "DB-Password"))
+    secret("DB-Password", "two")
+    secret("other", "v")
+    c = cache
+
+    %w[db-password DB-Password DB-PASSWORD].each do |name|
+      error = assert_raises(HkdfGuard::InvalidDataError, name) { c.decrypt(name) }
+
+      refute_match(/db-password/i, error.message)
+    end
+    assert_equal "v", c.decrypt("other")
+    File.delete(File.join(@dir, "DB-Password"))
+
+    assert_equal "one", c.decrypt("db-password")
+  end
+
   def test_a_file_in_an_untrusted_location_is_refused_and_not_kept
     skip "root owns, and so trusts, the test folder" if root?
     secret("name", "value")

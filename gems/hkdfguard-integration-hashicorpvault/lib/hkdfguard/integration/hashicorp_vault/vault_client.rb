@@ -422,25 +422,27 @@ module HkdfGuard
           location
         end
 
-        # One request, sent until it succeeds, fails in a way not worth retrying, or runs out of retries.
+        # One request, sent until it succeeds, fails in a way not worth retrying, or runs out of retries. A
+        # write is sent again only when Vault can't have acted on it (see VaultRetryOptions#replayable?).
         def send_with_retries(method, uri, path, body, modifiers, states, protected_token, deadline)
           retry_options = @options.retry_options
+          replayable = retry_options.replayable?(method, path)
           attempt = 0
           loop do
             request = create_request(method, uri, body, modifiers, states)
             response = nil
             failure = nil
+            connected = false
             begin
               modifiers.request_callbacks.each { |callback| callback.call(request) }
-              response = send_once(request, body, protected_token, deadline)
+              response = send_once(request, body, protected_token, deadline, -> { connected = true })
             rescue HttpRequestError, IOError => e
-              raise unless attempt < retry_options.retry_max && @check_retry.call(nil, e)
+              raise unless attempt < retry_options.retry_max && (replayable || !connected) && @check_retry.call(nil, e)
 
               failure = e
             end
-            return [response, request] unless failure || (attempt < retry_options.retry_max && @check_retry.call(
-              response, nil
-            ))
+            return [response, request] unless failure || (attempt < retry_options.retry_max &&
+              (replayable || VaultRetryOptions.not_taken_up?(response)) && @check_retry.call(response, nil))
 
             delay = [@backoff.call(retry_options.retry_wait_min, retry_options.retry_wait_max, attempt, response),
                      0].max
@@ -459,14 +461,15 @@ module HkdfGuard
         end
 
         # Sends request with the token, if any, decrypted only into its head (see HttpTransport).
-        def send_once(request, body, protected_token, deadline)
+        def send_once(request, body, protected_token, deadline, on_connected)
           timeout = deadline && (deadline - @clock.call)
           raise VaultTimeoutError, "the time ran out" if timeout && !timeout.positive?
 
           token = protected_token && VaultHttp.decrypt_token(@token_protector, protected_token)
           begin
             @transport.request(request.method, request.uri, timeout: timeout, read_limit: @options.max_response_bytes,
-                                                            headers: request.headers, body: body, token: token)
+                                                            headers: request.headers, body: body, token: token,
+                                                            on_connected: on_connected)
           ensure
             token&.close
           end
@@ -593,13 +596,7 @@ module HkdfGuard
               raise ArgumentError, "MaxResponseBytes must be positive."
             end
 
-            retry_options = options.retry_options
-            unless [retry_options.retry_wait_min, retry_options.retry_wait_max].all? do |wait|
-              wait.is_a?(Numeric) && wait >= 0
-            end
-              raise ArgumentError, "The retry waits must not be negative."
-            end
-
+            options.retry_options.check
             namespace = options.namespace
             RequestModifiers.check_namespace(namespace) unless namespace.nil? || namespace.empty?
           end

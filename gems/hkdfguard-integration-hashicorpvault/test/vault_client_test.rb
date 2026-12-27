@@ -331,6 +331,56 @@ class VaultClientTest < Minitest::Test
     assert_equal 2, @sleeps.size
   end
 
+  def test_a_write_is_sent_again_only_when_vault_cant_have_acted_on_it
+    { 412 => 3, 429 => 3, 500 => 1, 502 => 1, 503 => 1 }.each do |status, sent|
+      fake = vault.json("POST", "/v1/auth/token/create", { "errors" => ["no"] }, status: status)
+
+      assert_raises(V::VaultResponseError) { client(fake).write("auth/token/create", {}) }
+      assert_equal sent, fake.received.size, status.to_s
+    end
+  end
+
+  def test_a_write_whose_connection_drops_is_not_sent_again_but_one_refused_is
+    connections = 0
+    server = TCPServer.new("127.0.0.1", 0)
+    serving = Thread.new do
+      loop do
+        connection = server.accept
+        connections += 1
+        connection.readpartial(4096)
+        connection.close
+      end
+    rescue IOError
+      nil
+    end
+    address = "http://127.0.0.1:#{server.addr[1]}"
+    client = C.new(@protector, V::VaultClientOptions.new(address: address), sleeper: @sleeps.method(:<<))
+
+    assert_raises(V::HttpRequestError) { client.write("a", { "k" => "v" }) }
+    assert_equal [1, []], [connections, @sleeps]
+    assert_raises(V::HttpRequestError) { client.read("a") }
+    assert_equal 4, connections
+    server.close
+    serving.join
+    @sleeps.clear
+
+    assert_raises(V::HttpRequestError) { client.write("a", { "k" => "v" }) }
+    assert_equal 2, @sleeps.size
+  end
+
+  def test_replay_writes_sends_a_write_again_but_never_an_unwrap
+    retry_options = V::VaultRetryOptions.new(replay_writes: true)
+    { "a" => 3, "sys/wrapping/unwrap" => 1, "ns1/sys/wrapping/rewrap" => 1 }.each do |path, sent|
+      fake = vault.json("POST", "/v1/#{path}", { "errors" => ["sealed"] }, status: 503)
+
+      assert_raises(V::VaultResponseError) { client(fake, retry_options: retry_options).write(path, {}) }
+      assert_equal sent, fake.received.size, path
+    end
+    error = assert_raises(ArgumentError) { client(vault, retry_options: V::VaultRetryOptions.new(replay_writes: "false")) }
+
+    assert_equal "replay_writes must be true or false, not a String.", error.message
+  end
+
   def test_custom_retry_policy_and_backoff
     fake = vault.json("GET", "/v1/x", { "errors" => ["no"] }, status: 400)
     retry_options = V::VaultRetryOptions.new(retry_max: 1, check_retry: ->(response, _) { response&.status == 400 },

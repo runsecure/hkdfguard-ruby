@@ -105,6 +105,22 @@ class AzureKeyVaultSecretCacheTest < Minitest::Test
     assert_equal 2, requests.size
   end
 
+  def test_a_404_that_isnt_key_vaults_is_a_failure_and_not_remembered
+    answers = ["<html>404 Not Found</html>", "", '{"message":"SecretNotFound"}',
+               '{"error":{"code":"ResourceNotFound","message":"No such host."}}']
+    body = nil
+    @server.on("GET", "/secrets/Item") { [404, JSON_TYPE, body] }
+    cache = cache()
+    answers.each do |answer|
+      body = answer
+
+      assert_equal 404, assert_raises(C::RemoteSecretStoreError, answer) { cache.decrypt("Item") }.status_code
+    end
+    secret("Item", "there")
+
+    assert_equal "there", cache.decrypt("Item")
+  end
+
   def test_names_key_vault_cant_hold_are_missing_without_a_call
     cache = cache()
 

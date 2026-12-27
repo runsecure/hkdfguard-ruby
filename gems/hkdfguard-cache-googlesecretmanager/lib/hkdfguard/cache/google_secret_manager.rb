@@ -23,8 +23,8 @@ module HkdfGuard
     # RemoteSecretStoreError with Secret Manager's status and error status, once transient failures
     # have been retried (see HttpsReader); a store that can't be reached raises it without a status,
     # and a credential that can't get a token raises its own error. An answer for another secret, or
-    # whose payload doesn't match its dataCrc32c, is refused with CryptographicError, and nothing from
-    # it is cached.
+    # whose payload doesn't match its dataCrc32c or comes without one, is refused with
+    # CryptographicError, and nothing from it is cached.
     #
     # Secret Manager is read over its REST API (v1) with HttpsReader, not with the gRPC client: the
     # response body is read into a buffer the cache wipes, its base64 payload is taken out of it into
@@ -132,9 +132,15 @@ module HkdfGuard
         raise InvalidDataError, "The response body's payload isn't base64.", cause: nil
       end
 
-      # dataCrc32c is an int64, which JSON carries as a string; a payload without one isn't checked.
+      # dataCrc32c is an int64, which JSON carries as a string. Secret Manager sends one with
+      # every payload, so data without one can't be told from data corrupted in transit.
       def check_crc32c(expected, payload, name)
-        return if expected.nil?
+        if expected.nil?
+          return if payload.empty?
+
+          raise CryptographicError, "The payload of #{LoggedNames.secret(name)} came without its CRC32C, " \
+                                    "so it can't be checked for corruption in transit."
+        end
 
         expected = Integer(expected.to_s, 10, exception: false)
         raise InvalidDataError, "The response body's dataCrc32c isn't a number." if expected.nil?

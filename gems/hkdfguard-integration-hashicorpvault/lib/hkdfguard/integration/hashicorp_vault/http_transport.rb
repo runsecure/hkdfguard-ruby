@@ -114,8 +114,9 @@ module HkdfGuard
         # Array of them), body (a String, sent as it is; the caller wipes it), token (a SecretBuffer the
         # caller closes, or nil), and read_limit, the most body bytes wanted. Raises HttpRequestError (no
         # status) when Vault couldn't be reached or the exchange failed, VaultTimeoutError once timeout
-        # has passed.
-        def request(method, target, timeout:, read_limit:, headers: {}, body: nil, token: nil)
+        # has passed. on_connected is called once a connection is made: until then, Vault can't have
+        # received the request.
+        def request(method, target, timeout:, read_limit:, headers: {}, body: nil, token: nil, on_connected: nil)
           uri = target_uri(target)
           deadline = timeout && (@clock.call + timeout)
           request = build(method, uri, headers, body, token)
@@ -123,7 +124,10 @@ module HkdfGuard
           # Started before connecting, so a proxy's slow reply to CONNECT is within the deadline too.
           watchdog = Watchdog.new(http, deadline, @clock)
           begin
-            http.start { exchange(http, request, deadline, read_limit, watchdog) }
+            http.start do
+              on_connected&.call
+              exchange(http, request, deadline, read_limit, watchdog)
+            end
           rescue StandardError
             raise VaultTimeoutError, "the time ran out" if watchdog.fired?
 

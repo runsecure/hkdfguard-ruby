@@ -345,7 +345,7 @@ end
 | Free-form values | `map[string]interface{}` | Hashes sent and returned |
 | Optional fields | Zero values left out (`omitempty`) | `nil` by default and left out, so `false` and `0` can be sent |
 | Rate limiting | `rate.Limiter` | `VaultRateLimiter`, the same token bucket |
-| Retries | Yes | Yes, as vault-client-go: no answer, 412, 429, and 5xx other than 501 |
+| Retries | Yes | Reads and deletes as vault-client-go: no answer, 412, 429, and 5xx other than 501. A write (POST, PUT, PATCH) only when the connection was never made or on 412 or 429, as it could be made twice; `VaultRetryOptions#replay_writes` changes that, except for unwrap and rewrap |
 | Response size | Unlimited | At most `max_response_bytes` (16 MiB by default); a longer answer is an `InvalidDataError` |
 | MFA, namespaces, replication, callbacks, TLS | Yes | Yes, as vault-client-go |
 | Every request | | Sends `X-Vault-Request: true`, as the `vault` CLI does |

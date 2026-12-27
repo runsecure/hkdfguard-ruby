@@ -65,7 +65,7 @@ class GoogleSecretManagerSecretCacheTest < Minitest::Test
 
   def test_a_json_payload_is_cached_whole_and_by_key_and_binary_bytes_survive
     value = '{"username":"app","password":"p\u00e4ss","port":5432}'
-    version("db-login", value, crc: nil)
+    version("db-login", value)
     version("blob", "\x00\xFF\x80binary".b)
     cache = cache()
 
@@ -140,6 +140,15 @@ class GoogleSecretManagerSecretCacheTest < Minitest::Test
     assert_equal "The payload of a secret doesn't match its CRC32C: it was corrupted in transit.", error.message
   end
 
+  def test_a_payload_without_a_checksum_is_refused
+    version("item", "value", crc: nil)
+
+    error = assert_raises(HkdfGuard::CryptographicError) { cache.decrypt("item") }
+
+    assert_equal "The payload of a secret came without its CRC32C, so it can't be checked for corruption in transit.",
+                 error.message
+  end
+
   def test_a_body_that_isnt_a_secret_version_is_refused
     name = "projects/1/secrets/bad/versions/1"
     ["[]", "not json", { "name" => name, "payload" => { "data" => "not base64!" } },
@@ -178,9 +187,9 @@ class GoogleSecretManagerSecretCacheTest < Minitest::Test
   end
 
   def test_transient_failures_are_retried
-    version("busy", "v")
     answers = [[503, {}, ""], [429, {}, ""]]
-    ok = JSON.generate("name" => "projects/1/secrets/busy/versions/1", "payload" => { "data" => "dg==" })
+    payload = { "data" => "dg==", "dataCrc32c" => C::Crc32c.checksum("v").to_s }
+    ok = JSON.generate("name" => "projects/1/secrets/busy/versions/1", "payload" => payload)
     @server.on("GET", path("busy")) { answers.shift || [200, JSON_TYPE, ok] }
 
     assert_equal "v", cache.decrypt("busy")

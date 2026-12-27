@@ -79,8 +79,11 @@ module HkdfGuard
                                read_limit: SecretJsonBody::MAX_BODY_LENGTH)
         case response.status
         when 200 then check_name(SecretJsonBody.capture(response.body, sink, "value"), name)
-        when 404 then nil
-        else raise RemoteSecretStoreError.refusal("Key Vault", LoggedNames.secret(name), response, name: name)
+        else
+          refusal = RemoteSecretStoreError.refusal("Key Vault", LoggedNames.secret(name), response, name: name)
+          # Missing only when Key Vault says so itself: any other 404 - a proxy's page, a gateway's
+          # error, a wrong host - says nothing about the secret.
+          raise refusal unless response.status == 404 && refusal.error_code == "SecretNotFound"
         end
       ensure
         ArrayUtility.zero_memory(response.body) if response
