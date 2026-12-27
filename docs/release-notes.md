@@ -65,9 +65,13 @@ holds the DEK. Each key uses AES-256-GCM or ChaCha20-Poly1305.
 - `hkdfguard.cache.operations` counts every lookup a `ProtectedCache` or remote secret cache decrypts,
   under `hkdfguard.cache.decrypt`, as `success`, `not_found` or `error`, beside each add and fetch. File
   caches count their loads only, and collections nothing of their own.
-- A cached value that doesn't decrypt is logged as event 2 (`operation_failed`).
+- A cached value that doesn't decrypt is logged as event 2 (`OperationFailed`; every
+  `event_name` is .NET's).
 - Event 1 ("completed", logged only with sensitive logging on) is written once the operation has
   succeeded, or the fetch has returned, and never for one that failed.
+
+- A secret-store cache remembers a missing name for 5 seconds (`miss_lifetime`), so a secret created
+  after a lookup missed it can take that long to appear.
 
 ### Known limitations
 

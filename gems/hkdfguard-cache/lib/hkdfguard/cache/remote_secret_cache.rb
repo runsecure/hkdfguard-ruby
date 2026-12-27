@@ -30,7 +30,7 @@ module HkdfGuard
     # A name whose secret #valid_name? rejects, or whose key isn't one, is reported missing without a
     # fetch, so a cache can sit in a ProtectedCacheCollection beside sources with other naming rules.
     # A name the fetch hands no value for, or an empty one, is reported missing (nil), and that is
-    # remembered for miss_lifetime seconds (30 unless configured otherwise): lookups of it in that
+    # remembered for miss_lifetime seconds (5 unless configured otherwise): lookups of it in that
     # time are answered missing without a fetch. At most MAX_REMEMBERED_MISSES misses are remembered
     # at once, so names a caller chooses can't grow memory without bound. An error from #fetch
     # propagates to the caller unchanged, and nothing that fetch handed over is cached. Concurrent
@@ -60,7 +60,7 @@ module HkdfGuard
       MAX_KEY_LENGTH = 256
       UPPER_CASE_MARKER = "!"
       # Seconds a missing name is remembered, unless configured otherwise.
-      DEFAULT_MISS_LIFETIME = 30
+      DEFAULT_MISS_LIFETIME = 5
       # The longest miss_lifetime accepted, in seconds: 1 hour.
       MAX_MISS_LIFETIME = 3600
       MAX_REMEMBERED_MISSES = 1024

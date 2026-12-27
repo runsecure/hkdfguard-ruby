@@ -237,7 +237,7 @@ store deferred — see §6).
   can't use for TLS. Proposed: certificate-only, or unsupported, in 1.0.
 - **`OpenSSL::Provider` / key from a URI** needs openssl gem ≥ 3.2. Verified on Linux with a software
   TPM (Phase 6); a key is read only from a file or `pkcs11:` URI, not a `handle:`.
-- **README discrepancy** in .NET: remote caches *do* remember misses (30 s, 1,024 names); Ruby
+- **README discrepancy** in .NET: remote caches *do* remember misses (5 s, 1,024 names); Ruby
   follows the code. Worth fixing upstream.
 
 ## 7. Progress

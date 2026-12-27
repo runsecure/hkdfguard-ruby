@@ -115,7 +115,7 @@ class RemoteSecretCacheTest < Minitest::Test
   end
 
   def test_the_miss_lifetime_and_other_arguments_are_checked
-    assert_equal 30, remote.miss_lifetime
+    assert_equal 5, remote.miss_lifetime
     assert_equal 3600, remote(miss_lifetime: 3600).miss_lifetime
     [-1, 3600.001, "30", nil].each { |bad| assert_raises(ArgumentError) { remote(miss_lifetime: bad) } }
     assert_raises(ArgumentError) { FakeRemoteSecretCache.new(nil, EXACT) }

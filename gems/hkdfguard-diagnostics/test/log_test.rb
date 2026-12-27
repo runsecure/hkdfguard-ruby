@@ -29,7 +29,7 @@ class LogTest < Minitest::Test
     assert_equal "op completed for name.", logger.entries[0].message
     assert_equal "op failed. (RuntimeError: boom)", logger.entries[1].message
     assert_same failure, logger.entries[1].message.exception
-    assert_equal :operation_failed, logger.entries[1].message.event_name
+    assert_equal "OperationFailed", logger.entries[1].message.event_name
     assert_equal "Ephemeral key rotated: version 3 is now current.", logger.entries[2].message
     assert_equal "HkdfGuard", logger.entries[0].progname
   end
@@ -41,11 +41,11 @@ class LogTest < Minitest::Test
 
     assert_equal [100, 101], logger.event_ids
     assert_equal Logger::WARN, logger.entries[1].severity
-    assert_equal :repeated_options_ignored, logger.entries[1].message.event_name
+    assert_equal "RepeatedOptionsIgnored", logger.entries[1].message.event_name
     assert_equal "Ignored HkdfGuard options given a second time under another spelling: path (after Path); the " \
                  "first spelling's settings apply.", logger.entries[1].message
     assert_equal Logger::WARN, logger.entries[0].severity
-    assert_equal :unknown_options_ignored, logger.entries[0].message.event_name
+    assert_equal "UnknownOptionsIgnored", logger.entries[0].message.event_name
     assert_equal "Ignored unknown HkdfGuard options EphemeralKeyStorag, KeyFiles:0:Pth; their settings keep their " \
                  "defaults.", logger.entries[0].message
   end
