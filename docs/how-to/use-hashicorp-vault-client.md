@@ -141,7 +141,9 @@ with no MAC, even if it holds only certificates, or one with a private key in th
 with a password (`openssl pkcs12 -export`, `keytool`).
 
 `insecure_skip_verify` (`VAULT_SKIP_VERIFY`) accepts any certificate Vault presents, and is logged
-whenever it is used. It is for a throwaway dev server only. The secret cache takes the same
+whenever it is used. It is for a throwaway dev server only. `from_environment` refuses
+`VAULT_SKIP_VERIFY=true` with a `FormatError` unless you pass `allow_insecure_from_environment: true`,
+so a variable alone never turns verification off. The secret cache takes the same
 `VaultTlsOptions` through its own `tls` option.
 
 Errors keep secrets out of what gets logged. A response that isn't Vault's error list (a proxy's

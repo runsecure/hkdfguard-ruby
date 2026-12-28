@@ -39,7 +39,7 @@ class VaultClientOptionsTest < Minitest::Test
             "VAULT_CLIENT_CERT" => "/c.pem", "VAULT_CLIENT_KEY" => "/k.pem",
             "VAULT_TLS_SERVER_NAME" => "vault.internal", "VAULT_RETRY_WAIT_MIN" => "500ms",
             "VAULT_RETRY_WAIT_MAX" => "2s", "VAULT_MAX_RETRIES" => "-1" }
-    options = from(env, protector)
+    options = O.from_environment(protector, env: env, allow_insecure_from_environment: true)
 
     assert_equal "unix:///run/agent.sock", options.address.to_s
     assert_equal 90, options.request_timeout
@@ -55,6 +55,14 @@ class VaultClientOptionsTest < Minitest::Test
                   tls.client_certificate_file, tls.client_certificate_key_file, tls.server_name]
     assert_equal [1/2r, 2, -1], [options.retry_options.retry_wait_min, options.retry_options.retry_wait_max,
                                  options.retry_options.retry_max]
+  end
+
+  def test_verification_is_turned_off_only_when_the_caller_allows_it
+    env = { "VAULT_SKIP_VERIFY" => "true" }
+
+    assert_match(/VAULT_SKIP_VERIFY.*allow_insecure_from_environment/, refusal(env))
+    assert O.from_environment(env: env, allow_insecure_from_environment: true).tls.insecure_skip_verify
+    refute from({ "VAULT_SKIP_VERIFY" => "false" }).tls.insecure_skip_verify
   end
 
   def test_empty_and_unset_are_alike

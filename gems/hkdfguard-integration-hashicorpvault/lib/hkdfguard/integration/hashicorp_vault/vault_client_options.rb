@@ -107,7 +107,10 @@ module HkdfGuard
         # FormatError for a value that can't be used; the message never quotes it.
         # key_ring: the ring token_protector is on; VAULT_TOKEN is then kept encrypted under its current
         # key as it rotates (StaticVaultToken#keep_current). Pass it for a ring that retires keys.
-        def self.from_environment(token_protector = nil, env: ENV, key_ring: nil)
+        # allow_insecure_from_environment: true to let VAULT_SKIP_VERIFY turn TLS certificate
+        # verification off - for development only. Without it that is a FormatError: unlike
+        # vault-client-go, a variable alone never turns off the check that the server is Vault.
+        def self.from_environment(token_protector = nil, env: ENV, key_ring: nil, allow_insecure_from_environment: false)
           options = new
           value = ->(name) { env[name].nil? || env[name].empty? ? nil : env[name] }
           %w[VAULT_ADDR VAULT_AGENT_ADDR].each do |name|
@@ -131,7 +134,7 @@ module HkdfGuard
           end
           read_namespace(options, value["VAULT_NAMESPACE"])
           read_token(options, value["VAULT_TOKEN"], token_protector, key_ring)
-          read_tls(options.tls, value)
+          read_tls(options.tls, value, allow_insecure_from_environment)
           read_retry(options.retry_options, value)
           options
         end
@@ -156,10 +159,15 @@ module HkdfGuard
           options.token = StaticVaultToken.protect(token_protector, token.dup, key_ring: key_ring)
         end
 
-        def self.read_tls(tls, value)
+        def self.read_tls(tls, value, allow_insecure)
           if value["VAULT_SKIP_VERIFY"]
             tls.insecure_skip_verify = convert("VAULT_SKIP_VERIFY", value["VAULT_SKIP_VERIFY"]) do |text|
               boolean(text)
+            end
+            if tls.insecure_skip_verify && allow_insecure != true
+              raise FormatError, "VAULT_SKIP_VERIFY turns off the check that the server is Vault, and is taken from " \
+                                 "the environment only with from_environment's allow_insecure_from_environment " \
+                                 "argument - for development only. Unset it, or set it to false."
             end
           end
           tls.server_certificate_file = value["VAULT_CACERT"] || tls.server_certificate_file
