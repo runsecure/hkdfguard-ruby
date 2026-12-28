@@ -118,12 +118,33 @@ class JsonSecretsFileReadOnlyCacheTest < Minitest::Test
     }.each do |json, problem|
       path = file(json)
       c = cache(path)
-      error = assert_raises(HkdfGuard::InvalidDataError, json) { c.decrypt("item") }
+      error = HkdfGuardTest.with_sensitive_logging(HkdfGuard::Diagnostics::Telemetry::CACHE) do
+        assert_raises(HkdfGuard::InvalidDataError, json) { c.decrypt("item") }
+      end
 
       assert_includes error.message, "The secrets file '#{path}' #{problem}"
       file(secrets("item" => "fixed"))
 
       assert_equal "fixed", c.decrypt("item")
+    end
+  end
+
+  # P-2: a refused load is recorded on its span, so no member is named, and none of the text quoted,
+  # while sensitive logging is off.
+  def test_a_refused_file_names_no_member_unless_sensitive_logging_is_on
+    value = protect("prod-db", "value")
+    {
+      "{\"prod-db\":1}" => "holds no value for a secret: each must be a non-empty string.",
+      "{\"../prod-db\":\"x\"}" => "has a member whose name isn't a secret's name.",
+      "{\"prod-db\":\"#{value}\",\"PROD-DB\":\"#{value}\"}" => "names a secret more than once.",
+      "prod-db" => "isn't valid JSON at line 1 column 1.",
+      "{\"prod-db\":\"\xFF\"}".b => "isn't valid JSON: it isn't valid UTF-8."
+    }.each do |json, problem|
+      path = file(json)
+      error = assert_raises(HkdfGuard::InvalidDataError, json) { cache(path).decrypt("item") }
+
+      assert_equal "The secrets file '#{path}' #{problem}", error.message
+      refute_match(/prod-db/i, error.full_message(highlight: false))
     end
   end
 

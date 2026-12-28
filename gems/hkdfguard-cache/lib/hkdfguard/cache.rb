@@ -3,6 +3,8 @@
 require "hkdfguard/abstractions"
 require "hkdfguard/diagnostics"
 require "hkdfguard/secure_file"
+require "json"
+require "uri"
 
 module HkdfGuard
   # Protected caches (.NET HkdfGuard.Cache): every value held encrypted under a key ring, decrypted

@@ -67,6 +67,10 @@ holds the DEK. Each key uses AES-256-GCM or ChaCha20-Poly1305.
   caches count their loads only, and collections nothing of their own.
 - A cached value that doesn't decrypt is logged as event 2 (`OperationFailed`; every
   `event_name` is .NET's).
+- A secret's name is logged, and recorded on a span, only with sensitive logging on. Otherwise an AWS
+  error's message has it withheld, a refused JSON secrets file names no member and quotes none of its
+  text, and the Vault client's retry and redirect events show `[name withheld]` for the request's path
+  and a redirect's scheme, host and port alone. The errors raised to the caller are the ones logged.
 - Event 1 ("completed", logged only with sensitive logging on) is written once the operation has
   succeeded, or the fetch has returned, and never for one that failed.
 

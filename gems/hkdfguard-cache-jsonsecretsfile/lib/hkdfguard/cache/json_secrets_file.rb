@@ -138,26 +138,39 @@ module HkdfGuard
 
         document.pairs.each_with_object({}) do |(name, value), values|
           unless FilePerSecretCache.valid_name?(name)
-            raise invalid("names a secret '#{name}', which isn't a secret's name")
+            raise invalid(if LoggedNames.shown?
+                            "names a secret '#{name}', which isn't a secret's name"
+                          else
+                            "has a member whose name isn't a secret's name"
+                          end)
           end
 
           encrypted = value.is_a?(String) ? value.strip : ""
-          raise invalid("holds no value for '#{name}': each must be a non-empty string") if encrypted.empty?
+          raise invalid("holds no value for #{named(name)}: each must be a non-empty string") if encrypted.empty?
 
           parsed = @format_provider.parse(encrypted)
-          raise invalid("names '#{name}' more than once") if values.key?(name.upcase)
+          raise invalid("names #{named(name)} more than once") if values.key?(name.upcase)
 
           values[name.upcase] = parsed
         end
       end
 
       def parse_json(text)
-        raise JSON::ParserError, "it isn't valid UTF-8" unless text.valid_encoding?
+        raise invalid("isn't valid JSON: it isn't valid UTF-8") unless text.valid_encoding?
 
         JSON.parse(text, object_class: Members, allow_duplicate_key: true, allow_nan: false, max_nesting: 64)
       rescue JSON::ParserError => e
-        raise InvalidDataError, "The secrets file '#{@file_path}' isn't valid JSON: #{e.message}"
+        raise invalid("isn't valid JSON: #{e.message}") if LoggedNames.shown?
+
+        # The parser quotes the text around the error, which can be a secret's name; and so would the
+        # cause, which a span records.
+        where = e.message[/at line \d+ column \d+\z/]
+        raise invalid(["isn't valid JSON", where].compact.join(" ")), cause: nil
       end
+
+      # How a refusal names a member: a refused load is recorded on its span, and a secret's name only
+      # with sensitive logging on (see LoggedNames).
+      def named(name) = LoggedNames.shown? ? "'#{name}'" : "a secret"
 
       def invalid(problem) = InvalidDataError.new("The secrets file '#{@file_path}' #{problem}.")
     end

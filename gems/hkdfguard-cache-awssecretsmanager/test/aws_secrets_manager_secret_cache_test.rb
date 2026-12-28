@@ -146,6 +146,26 @@ class AwsSecretsManagerSecretCacheTest < Minitest::Test
     assert_equal "v", cache.decrypt("x")
   end
 
+  # P-2: AWS's message names the secret, and a failed fetch is logged and recorded on its span.
+  def test_an_aws_failure_names_the_secret_only_with_sensitive_logging_on
+    denied = ["AccessDeniedException", "not authorized to perform: secretsmanager:GetSecretValue on resource: Prod/Db"]
+    logger = HkdfGuardTest::RecordingLogger.new
+    cache = answer(cache(logger: logger), denied, denied)
+
+    error = assert_raises(Aws::SecretsManager::Errors::AccessDeniedException) { cache.decrypt("prod/db") }
+
+    assert_equal "AccessDeniedException", error.code
+    assert_equal "not authorized to perform: secretsmanager:GetSecretValue on resource: [name withheld]", error.message
+    refute_match(%r{prod/db}i, logger.entries.map { |entry| entry.message.to_s }.join("\n"))
+    refute_match(%r{prod/db}i, error.full_message(highlight: false))
+
+    HkdfGuardTest.with_sensitive_logging(HkdfGuard::Diagnostics::Telemetry::CACHE) do
+      error = assert_raises(Aws::SecretsManager::Errors::ServiceError) { cache.decrypt("prod/db") }
+
+      assert_includes error.message, "Prod/Db"
+    end
+  end
+
   def test_a_credential_failure_propagates
     failing = Class.new do
       include Aws::CredentialProvider

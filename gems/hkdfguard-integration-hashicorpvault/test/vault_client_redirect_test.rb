@@ -38,7 +38,20 @@ class VaultClientRedirectTest < Minitest::Test
       assert client(fake, follow_redirects: true, logger: logger).read("from").data["landed"]
       assert_equal TOKEN, fake.received.last["x-vault-token"]
     end
-    assert_equal "Vault redirected GET /v1/from to http://127.0.0.1:#{@vaults.last.port}/v1/to; following it.",
+    assert_equal "Vault redirected GET [name withheld] to http://127.0.0.1:#{@vaults.last.port}; following it.",
+                 logger.entries.last.message.to_s
+  end
+
+  def test_a_followed_redirects_paths_are_logged_with_sensitive_logging_on_but_never_its_query
+    logger = HkdfGuardTest::RecordingLogger.new
+    fake = vault
+    fake.on("GET", "/v1/from") { [307, { "Location" => "/v1/to?token=secret" }, ""] }
+    fake.json("GET", "/v1/to", { "data" => {} })
+    HkdfGuardTest.with_sensitive_logging(HkdfGuard::Diagnostics::Telemetry::ROOT) do
+      client(fake, follow_redirects: true, logger: logger).read("from")
+    end
+
+    assert_equal "Vault redirected GET /v1/from to http://127.0.0.1:#{fake.port}/v1/to; following it.",
                  logger.entries.last.message.to_s
   end
 

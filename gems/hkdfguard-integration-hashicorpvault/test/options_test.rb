@@ -109,13 +109,14 @@ class VaultOptionsTest < Minitest::Test
   def test_log_events
     logger = HkdfGuardTest::RecordingLogger.new
     V::Log.retrying(logger, "GET", "/v1/x", "503", 1, 2, 1.5)
-    V::Log.following_redirect(logger, "GET", "/v1/x", "https://other/v1/x")
+    V::Log.following_redirect(logger, "GET", "/v1/x", URI("https://other/v1/x"))
     V::Log.certificate_verification_skipped(logger)
     V::Log.certificate_verification_skipped(nil)
 
     assert_equal [1, 2, 3], logger.event_ids
-    assert_equal "Vault request GET /v1/x failed (503); retry 1 of 2 in 1.5s.", logger.entries[0].message.to_s
-    assert_equal "Vault redirected GET /v1/x to https://other/v1/x; following it.", logger.entries[1].message.to_s
+    assert_equal "Vault request GET [name withheld] failed (503); retry 1 of 2 in 1.5s.", logger.entries[0].message.to_s
+    assert_equal "Vault redirected GET [name withheld] to https://other:443; following it.",
+                 logger.entries[1].message.to_s
     assert_match(/\AVault's TLS certificate is not being verified/, logger.entries[2].message.to_s)
     assert_equal [Logger::WARN, Logger::INFO, Logger::WARN], logger.entries.map(&:severity)
   end

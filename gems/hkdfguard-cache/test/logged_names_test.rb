@@ -44,10 +44,35 @@ class LoggedNamesTest < Minitest::Test
     refute_nil raised.backtrace
   end
 
+  def test_a_name_is_withheld_as_urls_and_json_spell_it
+    text = 'GET /v1/a%20b%2Fc, /v1/a%20b/c, ?n=a+b%2Fc and "A b/c"'
+
+    assert_equal 'GET /v1/[name withheld], /v1/[name withheld], ?n=[name withheld] and "[name withheld]"',
+                 Names.withhold(text, "a b/c")
+    assert_equal "[name withheld] [name withheld]", Names.withhold("db-admin db", "db", nil, "", "db-admin")
+    assert_equal "db", Names.withhold("db", nil)
+  end
+
+  # P-2: a span records the cause chain, so a name in a cause alone is withheld too.
+  def test_an_error_whose_cause_alone_names_it_loses_its_cause
+    raised = begin
+      begin
+        raise Errno::EACCES, "/secrets/prod-db"
+      rescue Errno::EACCES
+        raise PathError.new("Could not read it.", path: "/x", code: 1)
+      end
+    rescue PathError => e
+      assert_raises(PathError) { Names.raise_withheld(e, "prod-db") }
+    end
+
+    assert_equal "Could not read it.", raised.message
+    assert_nil raised.cause
+  end
+
   def test_an_error_not_naming_it_or_with_sensitive_logging_on_is_raised_unchanged
     plain = PathError.new("Could not read it.", path: "/x", code: 1)
 
-    assert_same plain, withheld(plain, "PROD-DB-ADMIN")
+    assert_same plain, assert_raises(PathError) { Names.raise_withheld(plain, "PROD-DB-ADMIN") }
     named = PathError.new("Could not read 'PROD-DB-ADMIN'.", path: "/x", code: 1)
 
     HkdfGuardTest.with_sensitive_logging(HkdfGuard::Diagnostics::Telemetry::CACHE) do

@@ -110,7 +110,8 @@ module HkdfGuard
         # allow_insecure_from_environment: true to let VAULT_SKIP_VERIFY turn TLS certificate
         # verification off - for development only. Without it that is a FormatError: unlike
         # vault-client-go, a variable alone never turns off the check that the server is Vault.
-        def self.from_environment(token_protector = nil, env: ENV, key_ring: nil, allow_insecure_from_environment: false)
+        def self.from_environment(token_protector = nil, env: ENV, key_ring: nil,
+                                  allow_insecure_from_environment: false)
           options = new
           value = ->(name) { env[name].nil? || env[name].empty? ? nil : env[name] }
           %w[VAULT_ADDR VAULT_AGENT_ADDR].each do |name|

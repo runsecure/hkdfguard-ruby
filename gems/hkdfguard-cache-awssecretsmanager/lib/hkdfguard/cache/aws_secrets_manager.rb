@@ -20,7 +20,8 @@ module HkdfGuard
     #
     # A secret that doesn't exist (ResourceNotFoundException) or whose value is empty is reported
     # missing. Any other failure (access denied, a secret scheduled for deletion, AWS unreachable, no
-    # credentials) raises the SDK's error. A SecretString is cached as its UTF-8 bytes, a SecretBinary
+    # credentials) raises the SDK's error, the name withheld from its message unless sensitive logging is on
+    # (see LoggedNames). A SecretString is cached as its UTF-8 bytes, a SecretBinary
     # as its bytes. A key/value secret - a SecretString holding a JSON object, as the console stores one
     # - is cached whole under its name and each member under "name#key" ("prod/app#password"), all from
     # one GetSecretValue. A SecretBinary is never split. A response naming another secret is refused
@@ -73,6 +74,10 @@ module HkdfGuard
         raise CryptographicError, LoggedNames.mismatch("Secrets Manager", name, response.name)
       rescue Aws::SecretsManager::Errors::ResourceNotFoundException
         nil
+      rescue StandardError => e
+        # The SDK's errors carry AWS's own message, which quotes the secret's ARN ("... on resource:
+        # prod/db"). Same class and code, so callers still tell one refusal from another.
+        LoggedNames.raise_withheld(e, name)
       end
 
       # Takes the secret out of a GetSecretValue response before the SDK parses it (see

@@ -24,24 +24,50 @@ module HkdfGuard
         "#{store} answered a request for a secret with another secret's name."
       end
 
-      # text (such as a store's own error message) with name, in any case, replaced by WITHHELD unless
-      # sensitive logging is on.
-      def withhold(text, name)
-        return text if shown? || name.nil? || name.empty?
+      # text (such as a store's own error message) with each of names, in any case and as a URL or a
+      # JSON string spells it, replaced by WITHHELD unless sensitive logging is on.
+      def withhold(text, *names)
+        return text if shown?
 
-        text.gsub(/#{Regexp.escape(name)}/i, WITHHELD)
+        forms = names.compact.reject(&:empty?).flat_map { |name| spellings(name) }.uniq
+        return text if forms.empty?
+
+        # Longest first, so one inside another doesn't leave the rest of it behind.
+        pattern = forms.sort_by { |form| -form.length }.map { |form| Regexp.escape(form) }.join("|")
+        text.gsub(/#{pattern}/i, WITHHELD)
       end
 
-      # Raises error again, or - when its message names name and sensitive logging is off - a copy of
-      # the same class whose message has name withheld, with no cause: a span records the whole cause
+      # name as written, and as a URL's query or path and a JSON string hold it.
+      def spellings(name)
+        query = URI.encode_www_form_component(name).gsub("%7E", "~")
+        segment = query.gsub("+", "%20")
+        [name, query, segment, segment.gsub("%2F", "/"), JSON.generate(name)[1..-2]]
+      end
+      private_class_method :spellings
+
+      # Whether a message in error's cause chain names name.
+      def named_in_chain?(error, name)
+        # Ruby refuses a circular cause, so the chain ends.
+        while error
+          return true if withhold(error.message, name) != error.message
+
+          error = error.cause
+        end
+        false
+      end
+      private_class_method :named_in_chain?
+
+      # Raises error again, or - when its message or a cause's names name, and sensitive logging is off -
+      # a copy of the same class whose message has name withheld, with no cause: a span records the whole cause
       # chain (full_message), and a cause such as an Errno quotes the path. Call from a rescue.
       #
       # The copy is made afresh, not by error.exception(text): that clones the cause too, and raise's
       # cause: nil doesn't clear one already set. Its instance variables are error's, a String among
       # them (a FileNotFoundError's path) withheld as the message is.
       def raise_withheld(error, name)
+        raise error unless named_in_chain?(error, name)
+
         text = withhold(error.message, name)
-        raise error if text == error.message
 
         copy = error.class.allocate
         Exception.instance_method(:initialize).bind_call(copy, text)

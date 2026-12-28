@@ -391,7 +391,7 @@ module HkdfGuard
             end
 
             redirects -= 1
-            Log.following_redirect(@logger, method, path, VaultHttp.without_query(target).to_s)
+            Log.following_redirect(@logger, method, path, VaultHttp.without_query(target))
             ArrayUtility.zero_memory(response.body)
             uri = target
           end

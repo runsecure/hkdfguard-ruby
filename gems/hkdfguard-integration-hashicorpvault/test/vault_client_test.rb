@@ -310,7 +310,21 @@ class VaultClientTest < Minitest::Test
     assert(@sleeps.each_with_index.all? { |wait, i| wait.between?(i + 1, 1.5 * (i + 1)) })
     assert_equal [1, 1], logger.event_ids
     assert logger.entries.first.message.to_s
-                 .start_with?("Vault request GET /v1/x failed (503 Service Unavailable); retry 1 of 2 in ")
+                 .start_with?("Vault request GET [name withheld] failed (503 Service Unavailable); retry 1 of 2 in ")
+  end
+
+  # P-2: a KV path ends in the secret's name.
+  def test_logs_name_the_path_only_with_sensitive_logging_on
+    fake = vault.json("GET", "/v1/secret/data/db", { "errors" => ["sealed"] }, status: 503)
+    logger = HkdfGuardTest::RecordingLogger.new
+    read = -> { assert_raises(V::VaultResponseError) { client(fake, logger: logger).read("secret/data/db") } }
+    read.call
+    HkdfGuardTest.with_sensitive_logging(HkdfGuard::Diagnostics::Telemetry::ROOT, &read)
+    V::Log.retrying(logger, "GET", "/v1/secret/data/db", "no answer to https://v/v1/secret/data/db", 1, 2, 1)
+
+    named = logger.entries.map { |entry| entry.message.to_s.include?("secret/data/db") }
+
+    assert_equal [false, false, true, true, false], named
   end
 
   def test_gives_up_after_retry_max
