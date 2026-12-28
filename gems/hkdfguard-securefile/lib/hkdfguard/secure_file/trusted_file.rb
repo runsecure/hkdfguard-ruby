@@ -12,6 +12,11 @@ module HkdfGuard
     # reports as its length, so a wrong path (a log, a device) can't make it read without end; the
     # buffer is allocated at that size up front, so keep it close to the largest file expected.
     #
+    # Keep trusted files on a local filesystem: on Linux and macOS one on a network filesystem, a virtual
+    # machine's shared folder, a FUSE mount root or trust didn't make, or a macOS volume that ignores
+    # ownership is refused, since the owners and modes shown there are someone else's to choose. Windows
+    # refuses anything but a local fixed drive.
+    #
     # On Linux and macOS a read takes no lock, so no other reader of the file can stop it being read.
     # Nor does it wait for a writer: replace a trusted file by renaming a complete new one over it, as
     # a file rewritten in place can be read half-written. On Windows any account that may read the file

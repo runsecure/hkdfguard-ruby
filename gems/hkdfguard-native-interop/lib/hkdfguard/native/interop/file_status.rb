@@ -9,9 +9,10 @@ module HkdfGuard
       end
 
       # What a Unix trust check needs of a path: owner, group, permission bits, type, and the
-      # principals an extended ACL lets write it (macOS; nil where none was read).
-      FileStatus = Data.define(:owner_id, :group_id, :permissions, :type, :acl_write_grants) do
-        def initialize(owner_id:, group_id:, permissions:, type:, acl_write_grants: nil)
+      # principals an extended ACL lets write it (macOS; nil where none was read). filesystem is the
+      # SecureFile::UnixFilesystem it is on, where that was read and its owners can't be relied on.
+      FileStatus = Data.define(:owner_id, :group_id, :permissions, :type, :acl_write_grants, :filesystem) do
+        def initialize(owner_id:, group_id:, permissions:, type:, acl_write_grants: nil, filesystem: nil)
           super
         end
 

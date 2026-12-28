@@ -165,6 +165,12 @@ group may write is refused if its POSIX ACL lets anyone outside the trust write 
 shows it; remove the entry with `setfacl -x`). On macOS, so is a file or folder whose ACL lets anyone
 outside the trust write it (`chmod -a`).
 
+Keep the files on a local filesystem. On Linux and macOS a file on NFS, SMB, a virtual machine's shared
+folder or a FUSE mount is refused, since the owner and mode shown there are its server's to choose.
+FUSE is accepted when root or a trusted user mounted it. On macOS, so is a volume; one that ignores
+ownership is refused. Docker Desktop's bind mounts, which show every file as root's, are accepted for
+development.
+
 On Linux and macOS files are read without a lock, so another process holding one (`flock`) neither
 blocks a read nor protects a file it is rewriting. Replace a certificate or key by writing the new
 file beside it and renaming it into place, so it is never read half-written.

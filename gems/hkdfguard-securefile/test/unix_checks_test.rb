@@ -154,6 +154,39 @@ class UnixChecksTest < Minitest::Test
     untrusted("it resolves to '#{PATH}', which is not a regular file")
   end
 
+  # P-9 (27 December 2026 review): a filesystem whose owners and modes someone else chooses.
+  def test_an_unreliable_filesystem_is_refused_for_the_file_and_every_folder
+    fs = SF::UnixFilesystem
+    {
+      fs.new(kind: :network, name: "nfs") =>
+        "a network or host-shared filesystem (nfs), where another machine decides who may write a file, whatever " \
+        "owner and mode it shows here",
+      fs.new(kind: :owners_ignored, name: "exfat") =>
+        "a volume (exfat) mounted with ownership ignored, where whoever asks is treated as each file's owner",
+      fs.new(kind: :user_mounted, name: "fuse", mounted_by: APP) =>
+        "a filesystem (fuse) mounted by uid 1000, not root or a trusted user, and whoever mounts one decides the " \
+        "owners and modes it shows",
+      fs.new(kind: :user_mounted, name: "fuse") =>
+        "a filesystem (fuse) mounted by an unknown account, not root or a trusted user, and whoever mounts one " \
+        "decides the owners and modes it shows"
+    }.each do |filesystem, why|
+      ["/", "/etc/hkdfguard", PATH].each do |path|
+        setup
+        @fs.statuses[path] = @fs.statuses[path].with(filesystem: filesystem)
+        untrusted("'#{path}' is on #{why}", PATH, deployer)
+      end
+    end
+  end
+
+  def test_a_filesystem_root_or_a_trusted_user_mounted_is_accepted
+    [ROOT, DEPLOYER].each do |user|
+      mounted = SF::UnixFilesystem.new(kind: :user_mounted, name: "fuse", mounted_by: user)
+      @fs.statuses[PATH] = @fs.statuses[PATH].with(filesystem: mounted)
+
+      assert_equal PATH, resolve(PATH, deployer)
+    end
+  end
+
   def test_relative_path
     error = assert_raises(ArgumentError) { resolve("etc/hkdfguard/secrets.json") }
 

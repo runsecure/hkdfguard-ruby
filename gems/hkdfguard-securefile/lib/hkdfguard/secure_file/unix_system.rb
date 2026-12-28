@@ -4,14 +4,16 @@ module HkdfGuard
   module SecureFile
     # The Linux and macOS calls TrustedFile makes: lstat (with the extended ACL's write grants: on
     # macOS read by Native::Interop's macOS bindings, on Linux the POSIX ACL's, read when the group
-    # write bit is set), readlink, and open.
+    # write bit is set) and statfs, readlink, and open.
     class UnixSystem
       def initialize(macos: Native::Interop::Platform.current == :mac_os, acl_reader: nil,
-                     linux: Native::Interop::Platform.current == :linux, posix_acl_reader: nil)
+                     linux: Native::Interop::Platform.current == :linux, posix_acl_reader: nil,
+                     filesystem_reader: UnixFilesystem::Reader.new)
         @macos = macos
         @acl_reader = acl_reader
         @linux = linux
         @posix_acl_reader = posix_acl_reader
+        @filesystem_reader = filesystem_reader
       end
 
       # path's FileStatus - of the path itself, never what a link points to - or nil when nothing is
@@ -19,7 +21,9 @@ module HkdfGuard
       # failure.
       def status(path)
         stat = File.lstat(path)
-        Native::Interop::FileStatus.from_stat(stat, write_grants(path, stat))
+        status = Native::Interop::FileStatus.from_stat(stat, write_grants(path, stat))
+        # statfs would follow a link, which is stored in a directory that is itself checked.
+        stat.symlink? ? status : status.with(filesystem: @filesystem_reader.filesystem_of(path, stat))
       rescue Errno::ENOENT, Errno::ENOTDIR
         nil
       rescue Errno::EACCES
