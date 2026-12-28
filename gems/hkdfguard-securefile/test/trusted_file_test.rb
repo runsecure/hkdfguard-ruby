@@ -144,11 +144,10 @@ class TrustedFileTest < Minitest::Test
     assert_match(windows? ? /grants .* to Everyone|S-1-1-0/ : /is writable by every user/, error.message)
   end
 
-  def test_a_file_locked_for_writing_is_refused
+  def test_on_windows_a_file_open_for_writing_is_refused
+    skip "Windows only" unless windows?
     path = write("locked.txt", "x")
-    # An exclusive lock on Linux and macOS; on Windows, a handle open for writing.
-    File.open(path, windows? ? "r+" : "r") do |writer|
-      writer.flock(File::LOCK_EX) unless windows?
+    File.open(path, "r+") do
       error = assert_raises(IOError) { TF.read(path, me, 10) }
 
       assert_equal "The process cannot access the file '#{as_reported(path)}' because it is being used by another " \
@@ -156,56 +155,15 @@ class TrustedFileTest < Minitest::Test
     end
   end
 
-  def test_a_lock_released_while_waiting_is_read
+  # M-1 (27 December 2026 review): flock needs only read access, so any reader of the file can hold an
+  # exclusive lock on it. That must not stop it being read.
+  def test_an_exclusive_lock_held_by_a_reader_does_not_stop_a_read
     unix_system_only
-    path = write("busy.txt", "x")
-    sleeps = []
-    File.open(path, "r") do |writer|
-      writer.flock(File::LOCK_EX)
-      sleeper = lambda do |seconds|
-        sleeps << seconds
-        writer.flock(File::LOCK_UN) if sleeps.size == 3
-      end
-      file = SF::UnixSystem.new(sleeper: sleeper).open(path, "busy.txt")
-
-      assert_equal "x", file.read
-    ensure
-      file&.close
+    path = write("locked.txt", "x")
+    File.open(path, "r") do |other|
+      assert_equal 0, other.flock(File::LOCK_EX | File::LOCK_NB)
+      assert_equal "x".b, TF.read(path, me, 10)
     end
-
-    assert_equal [SF::UnixSystem::LOCK_INTERVAL] * 3, sleeps
-  end
-
-  def test_a_lock_held_past_every_attempt_is_refused
-    unix_system_only
-    path = write("held.txt", "x")
-    sleeps = []
-    File.open(path, "r") do |writer|
-      writer.flock(File::LOCK_EX)
-      system = SF::UnixSystem.new(sleeper: ->(seconds) { sleeps << seconds })
-
-      assert_raises(IOError) { system.open(path, "held.txt") }
-    end
-    assert_equal SF::UnixSystem::LOCK_ATTEMPTS - 1, sleeps.size
-  end
-
-  # Second-review nit: an error from flock closes the file and is reported as an IOError.
-  def test_a_lock_error_closes_the_file
-    unix_system_only
-    path = write("nolock.txt", "x")
-    opened = nil
-    real_new = File.method(:new)
-    File.stub(:new, lambda do |*args|
-      opened = real_new.call(*args)
-      opened.define_singleton_method(:flock) { |_| raise Errno::ENOLCK }
-      opened
-    end) do
-      error = assert_raises(IOError) { SF::UnixSystem.new.open(path, "nolock.txt") }
-
-      assert_equal "Could not lock 'nolock.txt' (errno #{Errno::ENOLCK::Errno}).", error.message
-      assert_nil error.cause
-    end
-    assert_predicate opened, :closed?
   end
 
   def test_open_maps_errors

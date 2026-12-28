@@ -11,6 +11,12 @@ module HkdfGuard
     # The caller says how large the file may be. At most one byte past that is read, whatever the file
     # reports as its length, so a wrong path (a log, a device) can't make it read without end; the
     # buffer is allocated at that size up front, so keep it close to the largest file expected.
+    #
+    # On Linux and macOS a read takes no lock, so no other reader of the file can stop it being read.
+    # Nor does it wait for a writer: replace a trusted file by renaming a complete new one over it, as
+    # a file rewritten in place can be read half-written. On Windows any account that may read the file
+    # can open it with no sharing, and every read then fails until it lets go: give read access to
+    # trusted files to the service account and administrators only.
     module TrustedFile
       # The longest file .NET can read into one array; max_bytes must be below it.
       MAX_LENGTH = 0x7FFF_FFC7
@@ -29,7 +35,7 @@ module HkdfGuard
       #
       # Raises FileNotFoundError when the file doesn't exist; UnauthorizedAccessError when this account
       # may not read it or its location isn't trusted; InvalidDataError when it is longer than
-      # max_bytes; IOError when it can't be read or another process has it open for writing;
+      # max_bytes; IOError when it can't be read or, on Windows, another process has it open for writing;
       # ArgumentError for an empty path, a trust naming a principal that can't be trusted, or a
       # max_bytes that isn't positive; PlatformNotSupportedError off Windows, Linux and macOS.
       def read(path, trust, max_bytes, &)

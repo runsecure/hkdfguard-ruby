@@ -167,7 +167,7 @@ clean, and green on CI (macOS arm64 and Ubuntu, Ruby 3.3 and 3.4).
 ### Phase 3 — Files, local caches, configuration
 `securefile`, `cache` (local parts), `cache-jsonsecretsfile`, `encryptedconfiguration`, `options`.
 - `TrustedFile.read(path, trust, max_bytes) { |bytes| }` (Unix walk and macOS ACLs first),
-  bounded read of `max_bytes + 1`, shared lock while reading.
+  bounded read of `max_bytes + 1`, no lock (any reader could hold an exclusive one and block it).
 - `ProtectedCache`, `ProtectedCacheCollection`, `FilePerSecretCache` (name rule incl. Windows
   device names), `JsonSecretsFileReadOnlyCache` (strict JSON, whole-file authentication).
 - `ProtectedConfiguration` over any `#[]` source; `HkdfGuardOptions.from_h`/`validate`/`apply_to`.
@@ -272,7 +272,7 @@ coverage, and RuboCop is clean. The meta-gem still requires only the core gems.
 
 | Part | Verified by |
 |---|---|
-| `TrustedFile` on Unix | Unit tests with a fake file system, plus real files on macOS (including a refusal from a `chmod +a` ACL grant) and in Docker on Linux, both as root and as an ordinary user. Real files cover the shared lock and its conflict. |
+| `TrustedFile` on Unix | Unit tests with a fake file system, plus real files on macOS (including a refusal from a `chmod +a` ACL grant) and in Docker on Linux, both as root and as an ordinary user. Real files cover a read while another process holds an exclusive lock. |
 | `TrustedFile` on Windows: checks and wiring | Unit tests against a fake system on every OS: path form, final path, reparse points, owner and ACL rules, and the folder walk up to the root. |
 | `TrustedFile` on Windows: system layer (`secure_file/windows_system.rb`) | Real files on Windows 11 x64 (2026-12-22): trusted and untrusted owners, an Everyone write grant, a missing file and a file locked by another handle. That run found and fixed two bugs: the `OpenFile` Fiddle type constants, and `INVALID_HANDLE_VALUE` coming back from Fiddle as -1. |
 | Caches and configuration | Unit tests. All 15 corpus values decrypt through `ProtectedConfiguration`, from a flat Hash, a nested document and YAML. The corpus names contain `:` and so can't be file names. The file caches show instead that a value moved under another name fails authentication. |

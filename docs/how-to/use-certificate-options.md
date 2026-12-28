@@ -163,8 +163,11 @@ most 1 MiB.
 An access control list counts as well as the mode bits. On Linux, a file or folder that a trusted
 group may write is refused if its POSIX ACL lets anyone outside the trust write it too (`getfacl`
 shows it; remove the entry with `setfacl -x`). On macOS, so is a file or folder whose ACL lets anyone
-outside the trust write it (`chmod -a`). A file another process holds an exclusive lock on (`flock`)
-is retried for half a second, then refused with `IOError`.
+outside the trust write it (`chmod -a`).
+
+On Linux and macOS files are read without a lock, so another process holding one (`flock`) neither
+blocks a read nor protects a file it is rewriting. Replace a certificate or key by writing the new
+file beside it and renaming it into place, so it is never read half-written.
 
 A PKCS#12 file encrypted with RC2, as older exports are, is refused with `CryptographicError`: OpenSSL
 3 doesn't read it by default. Export it again with AES:
