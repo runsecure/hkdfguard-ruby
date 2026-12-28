@@ -22,12 +22,15 @@ module HkdfGuard
       # The error for a refusal: store (as "Key Vault") refused what (as "secret 'x'"), with the
       # status, and the code and message of the {"error": {...}} object the body holds, if any. Google
       # names the error by "status" and Azure by "code". name, when given, is withheld from the
-      # store's message unless sensitive logging is on (see LoggedNames).
+      # store's message unless sensitive logging is on (see LoggedNames). What the store sent is put on
+      # one line, so it can't forge another where the message is logged.
       def self.refusal(store, what, response, name: nil)
         error = error_object(response.body)
         code = (error["status"] || error["code"])&.to_s
         detail = LoggedNames.withhold([code, error["message"]].compact.join(": "), name)
-        message = "#{store} refused #{what}: #{response.status} #{response.reason}".rstrip
+        detail = Diagnostics::LogText.single_line(detail)
+        reason = Diagnostics::LogText.single_line(response.reason)
+        message = "#{store} refused #{what}: #{response.status} #{reason}".rstrip
         new(detail.empty? ? "#{message}." : "#{message} (#{detail}).", status_code: response.status, error_code: code)
       end
 

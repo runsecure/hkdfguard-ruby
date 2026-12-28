@@ -107,7 +107,12 @@ module HkdfGuard
             context.http_response.body = WipingBody.new(body)
             response = @handler.call(context)
             capture(context, body, sink) if context.http_response.status_code.between?(200, 299)
+            returned = true
             response
+          ensure
+            # Wiped however the send unwinds: Timeout's default exception, Interrupt and Thread#kill
+            # aren't StandardErrors, so the SDK doesn't turn them into a response.
+            ArrayUtility.zero_memory(body) unless returned
           end
 
           private

@@ -5,12 +5,14 @@ require "logger"
 module HkdfGuard
   module Diagnostics
     # A log message: the text, plus the event's id and .NET name ("OperationFailed"), and the exception
-    # when there is one, for a structured formatter to read. A String, so any Logger prints it as it is.
+    # when there is one, for a structured formatter to read. A String, so any Logger prints it as it is,
+    # and always one line (see LogText): an exception's message can hold what a secret store answered.
     class LogMessage < String
       attr_reader :event_id, :event_name, :exception
 
       def initialize(text, event_id:, event_name:, exception: nil)
-        super(exception ? "#{text} (#{exception.class}: #{exception.message})" : text)
+        text = LogText.single_line(text)
+        super(exception ? "#{text} (#{exception.class}: #{LogText.single_line(exception.message)})" : text)
         @event_id = event_id
         @event_name = event_name
         @exception = exception

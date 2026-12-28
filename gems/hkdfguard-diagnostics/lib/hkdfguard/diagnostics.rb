@@ -4,6 +4,7 @@ require_relative "diagnostics/names"
 require_relative "diagnostics/component_telemetry"
 require_relative "diagnostics/telemetry"
 require_relative "diagnostics/cache_metrics"
+require_relative "diagnostics/log_text"
 require_relative "diagnostics/log"
 
 module HkdfGuard

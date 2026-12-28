@@ -198,6 +198,42 @@ class AwsSecretsManagerSecretCacheTest < Minitest::Test
     assert_equal 0, calls(cache)
   end
 
+  # P-12: these unwind through the SDK, which rescues only StandardErrors.
+  def test_a_send_cut_short_leaves_no_body_behind
+    { "Timeout" => -> { Timeout.timeout(0.01) { sleep } }, "Interrupt" => -> { raise Interrupt },
+      "Thread#kill" => -> { Thread.current.kill }, "throw" => -> { throw :cut } }.each do |how, cut|
+      received = nil
+      send = lambda do |context|
+        context.http_response.body.write(+'{"Name":"n","SecretString":"s3cret"')
+        received = context.http_response.body.string
+
+        assert_includes received, "s3cret"
+        cut.call
+      end
+      handler = Cache::SecretCapture::Handler.new(send)
+      context = Seahorse::Client::RequestContext.new
+      context[Cache::SecretCapture::SINK] = Object.new
+      Thread.new do
+        catch(:cut) { handler.call(context) }
+      rescue Timeout::Error, Interrupt
+        nil
+      end.join
+
+      assert_equal "\0" * 35, received, how
+    end
+  end
+
+  def test_an_error_answer_is_left_for_the_sdk
+    context = Seahorse::Client::RequestContext.new
+    context[Cache::SecretCapture::SINK] = Object.new
+    Cache::SecretCapture::Handler.new(lambda do |sent|
+      sent.http_response.status_code = 400
+      sent.http_response.body.write(+"denied")
+    end).call(context)
+
+    assert_equal "denied", context.http_response.body.string
+  end
+
   def test_the_body_wipes_each_chunk_written_to_it
     body = Cache::SecretCapture::WipingBody.new(+"")
     chunk = +"secret"

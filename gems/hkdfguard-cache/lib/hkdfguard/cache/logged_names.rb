@@ -19,9 +19,9 @@ module HkdfGuard
 
       # The message for a store that answered a request for name with another secret's, answered.
       def mismatch(store, name, answered)
-        return "#{store} answered a request for secret '#{name}' with '#{answered}'." if shown?
+        return "#{store} answered a request for a secret with another secret's name." unless shown?
 
-        "#{store} answered a request for a secret with another secret's name."
+        "#{store} answered a request for secret '#{name}' with '#{Diagnostics::LogText.single_line(answered)}'."
       end
 
       # text (such as a store's own error message) with each of names, in any case and as a URL or a

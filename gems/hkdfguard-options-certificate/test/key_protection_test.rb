@@ -127,6 +127,52 @@ class KeyProtectionTest < Minitest::Test
     end
   end
 
+  # P-7: OpenSSL ignores the password for a key in the clear, whatever its label says.
+  def test_a_plain_key_labelled_as_encrypted_is_refused_and_its_copies_wiped
+    ec = OpenSSL::PKey::EC.generate("prime256v1")
+    [server.key.private_to_der, server.key.to_der, ec.private_to_der, ec.to_der, server.key.public_to_der,
+     "#{server.key.private_to_der(OpenSSL::Cipher.new('aes-256-cbc'), 'pem-pass')}more", "", "0"].each do |der|
+      options = pem_options(labelled_encrypted(der))
+      error = nil
+      wiped = recording_wipes do
+        OpenSSL::PKey.stub(:read, ->(*) { flunk "OpenSSL read it" }) do
+          error = assert_raises(HkdfGuard::CryptographicError) do
+            loader(passwords: Passwords.new("pem" => "pem-pass")).load(options)
+          end
+        end
+      end
+
+      assert_match(/holds no ENCRYPTED PRIVATE KEY/, error.message)
+      assert_includes wiped, der.b
+      assert_includes wiped, "\n#{[der].pack('m')}".b
+    end
+  end
+
+  def test_every_form_openssl_encrypts_a_key_in_is_opened
+    %w[aes-256-cbc aes-128-cbc des-ede3-cbc].each do |cipher|
+      der = server.key.private_to_der(OpenSSL::Cipher.new(cipher), "pem-pass")
+      loaded = loader(passwords: Passwords.new("pem" => "pem-pass")).load(pem_options(labelled_encrypted(der)))
+
+      assert loaded.certificate.check_private_key(loaded.private_key), "#{cipher} wasn't opened"
+    end
+  end
+
+  # What each String wiped while the block runs held.
+  def recording_wipes(&)
+    wiped = []
+    zero = HkdfGuard::ArrayUtility.method(:zero_memory)
+    recording = lambda do |text, **options|
+      wiped << text.dup if text
+      zero.call(text, **options)
+    end
+    HkdfGuard::ArrayUtility.stub(:zero_memory, recording, &)
+    wiped
+  end
+
+  def labelled_encrypted(der)
+    "-----BEGIN ENCRYPTED PRIVATE KEY-----\n#{[der].pack('m')}-----END ENCRYPTED PRIVATE KEY-----\n"
+  end
+
   # Files OpenSSL's PEM reader reads more loosely than a label check: each holds a plain key OpenSSL
   # would open, beside an ENCRYPTED PRIVATE KEY decoy whose password is the wrong one.
   def test_a_plain_key_openssl_reads_past_the_label_check_is_refused

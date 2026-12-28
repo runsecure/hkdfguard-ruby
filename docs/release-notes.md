@@ -57,7 +57,8 @@ holds the DEK. Each key uses AES-256-GCM or ChaCha20-Poly1305.
   version's `metadata`. A proxy's 404 raises `HttpRequestError`. A PKCS#12 trust store or client key
   store without a MAC, or with a private key in the clear, is refused.
 - `hkdfguard-cache-awssecretsmanager`, `-cache-azurekeyvault`, `-cache-googlesecretmanager`: caches
-  over the cloud secret stores.
+  over the cloud secret stores. A 404 is a missing secret only when it is the store's own (Secret
+  Manager's `NOT_FOUND`, Key Vault's `SecretNotFound`); a proxy's or gateway's raises.
 - `hkdfguard-integration-configurationresolver`: `${name}` templates resolved from the caches.
 
 ### Cache telemetry
@@ -71,6 +72,9 @@ holds the DEK. Each key uses AES-256-GCM or ChaCha20-Poly1305.
   error's message has it withheld, a refused JSON secrets file names no member and quotes none of its
   text, and the Vault client's retry and redirect events show `[name withheld]` for the request's path
   and a redirect's scheme, host and port alone. The errors raised to the caller are the ones logged.
+- A log message is always one line: control and invisible formatting characters in it, such as a line
+  break in a store's error message, are replaced by `?`. A refusal's error message shows the store's
+  text the same way.
 - Event 1 ("completed", logged only with sensitive logging on) is written once the operation has
   succeeded, or the fetch has returned, and never for one that failed.
 

@@ -247,6 +247,13 @@ class HttpsReaderTest < Minitest::Test
                                                   reader.retry_delay]
   end
 
+  def test_a_refusal_is_one_line_whatever_the_store_answers
+    body = JSON.generate("error" => { "code" => "Bad\nCode", "message" => "no\r\nFATAL forged\e[2J" })
+    error = StoreError.refusal("S", "x", Reader::Response.new(500, "Oops\x85\e".b, {}, body))
+
+    assert_equal "S refused x: 500 Oops?? (Bad?Code: no??FATAL forged?[2J).", error.message
+  end
+
   def test_a_refusal_names_the_stores_error
     answer = ->(status, body) { Reader::Response.new(status, "Forbidden", {}, body) }
     azure = StoreError.refusal("Key Vault", "secret 'a'",

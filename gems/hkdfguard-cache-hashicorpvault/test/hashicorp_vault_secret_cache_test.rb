@@ -152,6 +152,14 @@ class HashiCorpVaultSecretCacheTest < Minitest::Test
     end
   end
 
+  def test_a_refusal_is_one_line_whatever_vault_answers
+    fake = vault.json("GET", "/v1/secret/data/x", { "errors" => ["no\r\nFATAL forged\e[2J"] }, status: 403)
+    cache = cache(fake)
+
+    error = assert_raises(V::HttpRequestError) { cache.decrypt("x") }
+    assert_match(/no\?\?FATAL forged\?\[2J\z/, error.message)
+  end
+
   def test_vaults_errors_are_told_without_the_secrets_name
     fake = vault.json("GET", "/v1/secret/data/Payroll", { "errors" => ["1 error: secret/data/payroll denied"] },
                       status: 403)

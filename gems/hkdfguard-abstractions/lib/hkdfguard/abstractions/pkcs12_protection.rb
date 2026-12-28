@@ -54,6 +54,20 @@ module HkdfGuard
       "it isn't a PKCS#12 file"
     end
 
+    # Whether der is a PKCS#8 EncryptedPrivateKeyInfo and nothing else: SEQUENCE { encryptionAlgorithm
+    # SEQUENCE { algorithm OBJECT IDENTIFIER, ... }, encryptedData OCTET STRING }. Every private key in
+    # the clear starts with an INTEGER instead, its version, and OpenSSL opens one whatever password it
+    # is given and whatever a PEM label calls it.
+    def encrypted_private_key?(der)
+      info = element(der, 0, der.bytesize)
+      algorithm, data, *others = members(der, info)
+      expect(members(der, algorithm).first, OBJECT_IDENTIFIER)
+      expect(data, OCTETS)
+      others.empty? && info.finish == der.bytesize
+    rescue Malformed
+      false
+    end
+
     # AuthenticatedSafe ::= SEQUENCE OF ContentInfo. Only a plain data ContentInfo is readable without
     # the password; encryptedData and envelopedData are protected.
     def check_safes(data, safes)

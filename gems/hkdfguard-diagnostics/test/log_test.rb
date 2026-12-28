@@ -50,6 +50,24 @@ class LogTest < Minitest::Test
                  "defaults.", logger.entries[0].message
   end
 
+  # P-14: what a store or gateway answered is in an error's message.
+  def test_a_message_is_one_line_whatever_the_error_holds
+    logger = HkdfGuardTest::RecordingLogger.new
+    Log.operation_failed(logger, "op", RuntimeError.new("no\r\nFATAL forged\e[2J\u2028x\u202Ey"))
+    Log.operation_failed(logger, "op", RuntimeError.new("caf\xC3\xA9 \xFF\n".b))
+    Log.sensitive_operation_logged(logger, "op", "a\nb caf\u00e9")
+
+    assert_equal ["op failed. (RuntimeError: no??FATAL forged?[2J?x?y)", "op failed. (RuntimeError: caf\u00e9 ??)",
+                  "op completed for a?b caf\u00e9."], logger.entries.map(&:message)
+  end
+
+  def test_single_line_takes_any_encoding_and_leaves_its_argument
+    text = "\u00e9\n".encode(Encoding::UTF_16LE).freeze
+
+    assert_equal "\u00e9?", HkdfGuard::Diagnostics::LogText.single_line(text)
+    assert_equal "", HkdfGuard::Diagnostics::LogText.single_line(nil)
+  end
+
   def test_nil_logger_writes_nothing
     assert_nil Log.ephemeral_key_rotated(nil, 1)
   end

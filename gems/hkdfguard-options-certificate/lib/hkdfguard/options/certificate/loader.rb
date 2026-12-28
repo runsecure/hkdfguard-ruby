@@ -197,29 +197,40 @@ module HkdfGuard
         def pem_key(pem, path, password)
           return OpenSSL::PKey.read(pem, "") unless password
 
-          der = encrypted_der(pem)
-          if der.nil?
-            raise CryptographicError, "The key file '#{path}' holds no ENCRYPTED PRIVATE KEY, but " \
-                                      "File.PasswordSecretName names a password for one."
-          end
+          with_only_block(pem, ENCRYPTED_BEGIN, ENCRYPTED_END) do |der|
+            # The label alone proves nothing: OpenSSL ignores the password for a key in the clear under it.
+            unless der && Pkcs12Protection.encrypted_private_key?(der)
+              raise CryptographicError, "The key file '#{path}' holds no ENCRYPTED PRIVATE KEY, but " \
+                                        "File.PasswordSecretName names a password for one."
+            end
 
-          OpenSSL::PKey.read(der, password)
+            OpenSSL::PKey.read(der, password)
+          end
         rescue OpenSSL::PKey::PKeyError => e
           reason = password ? "its password is wrong, or it holds no private key" : "it holds no private key"
           raise CryptographicError, "The key file '#{path}' can't be read: #{reason} (#{e.message})."
         end
 
-        # The DER of the one ENCRYPTED PRIVATE KEY block in pem; nil unless "PRIVATE KEY" appears in pem
-        # only in that block's BEGIN and END lines, so no other key (whatever OpenSSL would make of its
-        # label) is beside it. Reads with byteindex, not a Regexp: a match would share pem's buffer, which
-        # then outlives the wipe. The block's text is ciphertext, so its copy needn't be wiped.
-        def encrypted_der(pem)
-          first = pem.byteindex(ENCRYPTED_BEGIN)
-          last = first && pem.byteindex(ENCRYPTED_END, first)
-          return nil unless last && occurrences(pem, "PRIVATE KEY") == 2
+        # Yields the DER of the one private key block in pem, between the lines begin_line and end_line;
+        # nil unless "PRIVATE KEY" appears in pem only in those two lines, so no other key (whatever
+        # OpenSSL would make of its label) is beside it. Reads with byteindex, not a Regexp or byteslice:
+        # their results can share pem's buffer, which then outlives the wipe. The block may be a key in the
+        # clear, mislabelled, so its copies are wiped.
+        def with_only_block(pem, begin_line, end_line)
+          first = pem.byteindex(begin_line)
+          last = first && pem.byteindex(end_line, first)
+          return yield(nil) unless last && occurrences(pem, PRIVATE_KEY) == 2
 
-          body = first + ENCRYPTED_BEGIN.bytesize
-          pem.byteslice(body, last - body).unpack1("m")
+          start = first + begin_line.bytesize
+          text = "\0".b * (last - start)
+          begin
+            text.bytesplice(0, text.bytesize, pem, start, text.bytesize)
+            der = text.unpack1("m")
+            yield der
+          ensure
+            ArrayUtility.zero_memory(text)
+            ArrayUtility.zero_memory(der)
+          end
         end
 
         def occurrences(text, part)
@@ -284,16 +295,11 @@ module HkdfGuard
 
         # Whether blob is the TCG's TPM 2.0 key file: PEM "TSS2 PRIVATE KEY", with no other key beside it,
         # or the DER sequence it encodes. It may be a misconfigured key in the clear, so nothing is copied
-        # out of it but its first bytes, or the one TSS2 block, which the TPM has encrypted.
+        # out of it but its first bytes, or the one TSS2 block, whose copies are wiped.
         def tpm_key_blob?(blob)
           return tpm_key_der?(blob) if blob.getbyte(0) == 0x30
 
-          first = blob.byteindex(TPM_KEY_BEGIN)
-          last = first && blob.byteindex(TPM_KEY_END, first)
-          return false unless last && occurrences(blob, "PRIVATE KEY") == 2
-
-          body = first + TPM_KEY_BEGIN.bytesize
-          tpm_key_der?(blob.byteslice(body, last - body).unpack1("m"))
+          with_only_block(blob, TPM_KEY_BEGIN, TPM_KEY_END) { |der| !der.nil? && tpm_key_der?(der) }
         end
 
         # Whether der is a SEQUENCE whose first member is a TPM key's type.

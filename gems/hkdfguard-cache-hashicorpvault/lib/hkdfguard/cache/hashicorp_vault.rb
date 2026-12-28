@@ -198,7 +198,9 @@ module HkdfGuard
 
         detail = errors.nil? || errors.empty? ? "" : ": #{LoggedNames.withhold(errors.join('; '), path)}"
         what = LoggedNames.shown? ? "'#{path}'" : "a secret"
-        message = "Vault refused to read #{what}: #{response.status} #{response.reason}#{detail}"
+        # On one line, so an answer can't forge another where the message is logged.
+        answer = Diagnostics::LogText.single_line("#{response.reason}#{detail}")
+        message = "Vault refused to read #{what}: #{response.status} #{answer}"
         raise Vault::HttpRequestError.new(message, status_code: response.status)
       end
     end

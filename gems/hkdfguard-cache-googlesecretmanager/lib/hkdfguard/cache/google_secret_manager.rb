@@ -18,8 +18,9 @@ module HkdfGuard
     # request URL. A payload holding a JSON object is cached whole under its name and each member under
     # "name#key", all from one call.
     #
-    # A secret that doesn't exist or has no enabled version (404), or whose payload is empty, is
-    # reported missing. Any other answer (permission denied, a disabled latest version) raises
+    # A secret that doesn't exist or has no enabled version (Secret Manager's own 404, whose error
+    # status is NOT_FOUND), or whose payload is empty, is reported missing. Any other answer
+    # (permission denied, a disabled latest version, a 404 from a proxy or gateway) raises
     # RemoteSecretStoreError with Secret Manager's status and error status, once transient failures
     # have been retried (see HttpsReader); a store that can't be reached raises it without a status,
     # and a credential that can't get a token raises its own error. An answer for another secret, or
@@ -87,8 +88,11 @@ module HkdfGuard
                                read_limit: SecretJsonBody::MAX_BODY_LENGTH)
         case response.status
         when 200 then accept(response.body, name, sink)
-        when 404 then nil
-        else raise RemoteSecretStoreError.refusal("Secret Manager", LoggedNames.secret(name), response, name: name)
+        else
+          refusal = RemoteSecretStoreError.refusal("Secret Manager", LoggedNames.secret(name), response, name: name)
+          # Missing only when Secret Manager says so itself: any other 404 - a proxy's page, a gateway's
+          # error, a wrong host - says nothing about the secret.
+          raise refusal unless response.status == 404 && refusal.error_code == "NOT_FOUND"
         end
       ensure
         ArrayUtility.zero_memory(response.body) if response

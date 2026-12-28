@@ -103,6 +103,19 @@ class GoogleSecretManagerSecretCacheTest < Minitest::Test
     assert_equal 3, requests.size
   end
 
+  def test_a_404_that_isnt_secret_managers_is_a_failure_and_not_remembered
+    cache = cache()
+    ["<html>404 Not Found</html>", "", "{}", '{"status":"NOT_FOUND"}', '{"error":"NOT_FOUND"}',
+     '{"error":{"code":404,"message":"No such route."}}'].each do |body|
+      answer("item", body, status: 404)
+
+      assert_equal 404, assert_raises(C::RemoteSecretStoreError, body) { cache.decrypt("item") }.status_code
+    end
+    version("item", "there")
+
+    assert_equal "there", cache.decrypt("item")
+  end
+
   def test_names_secret_manager_cant_hold_are_missing_without_a_call
     cache = cache()
 
