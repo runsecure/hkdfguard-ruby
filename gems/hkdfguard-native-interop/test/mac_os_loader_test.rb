@@ -27,7 +27,7 @@ class MacOsLoaderTest < Minitest::Test
   SYSTEM_INSTALL = {
     "/" => dir(ROOT, ADMIN, 0o1775),
     "/Library" => dir(ROOT, WHEEL, 0o755),
-    "/Library/Application Support" => dir(ROOT, ADMIN, 0o775),
+    "/Library/Application Support" => dir(ROOT, ADMIN, 0o755),
     "/Library/Application Support/HkdfGuard" => dir(ROOT, WHEEL, 0o755),
     L::SYSTEM_DIRECTORY => dir(ROOT, WHEEL, 0o755),
     L::SYSTEM_PATH => file(ROOT, WHEEL, 0o644)
@@ -430,20 +430,32 @@ class MacOsLoaderTest < Minitest::Test
     end
   end
 
-  def test_group_write_is_allowed_only_to_admins_on_the_shared_system_directories
+  def test_group_write_is_allowed_only_to_admins_on_the_shared_system_directories_if_sticky
     refused(/\A'#{Regexp.escape(HOME)}' is writable by group 20;/) do
       verify(USER_INSTALL.merge(HOME => self.class.dir(USER, STAFF, 0o770)), USER_PATH, USER_OWNERS)
     end
     shared = "/, /Library, /Library/Application Support, /Users"
-    refused(%r{\A'/' is writable by group 20;.*above an install: #{Regexp.escape(shared)}\)\.\z}) do
-      verify(SYSTEM_INSTALL.merge("/" => self.class.dir(ROOT, STAFF, 0o775)), L::SYSTEM_PATH, SYSTEM_OWNERS)
+    advice = Regexp.escape("only if sticky: #{shared}). Remove group write (chmod g-w).")
+    refused(%r{\A'/' is writable by group 20;.*#{advice}\z}) do
+      verify(SYSTEM_INSTALL.merge("/" => self.class.dir(ROOT, STAFF, 0o1775)), L::SYSTEM_PATH, SYSTEM_OWNERS)
     end
 
-    assert_nil verify(SYSTEM_INSTALL.merge("/Library" => self.class.dir(ROOT, WHEEL, 0o775)), L::SYSTEM_PATH,
-                      SYSTEM_OWNERS)
-    assert_nil verify(USER_INSTALL.merge("/Users" => self.class.dir(ROOT, ADMIN, 0o775)), USER_PATH, USER_OWNERS)
+    # Without the sticky bit an administrator could rename the install's folder aside with no password.
+    ["/", "/Library", "/Library/Application Support"].product([WHEEL, ADMIN]).each do |path, group|
+      sticky = SYSTEM_INSTALL.merge(path => self.class.dir(ROOT, group, 0o1775))
+
+      assert_nil verify(sticky, L::SYSTEM_PATH, SYSTEM_OWNERS)
+      refused(/\A'#{Regexp.escape(path)}' is writable by group #{group};/) do
+        verify(SYSTEM_INSTALL.merge(path => self.class.dir(ROOT, group, 0o775)), L::SYSTEM_PATH, SYSTEM_OWNERS)
+      end
+    end
+
+    assert_nil verify(USER_INSTALL.merge("/Users" => self.class.dir(ROOT, ADMIN, 0o1775)), USER_PATH, USER_OWNERS)
+    refused(%r{\A'/Users' is writable by group 80;}) do
+      verify(USER_INSTALL.merge("/Users" => self.class.dir(ROOT, ADMIN, 0o775)), USER_PATH, USER_OWNERS)
+    end
     [L::SYSTEM_DIRECTORY, L::SYSTEM_PATH].each do |path|
-      statuses = SYSTEM_INSTALL.merge(path => SYSTEM_INSTALL[path].with(group_id: ADMIN, permissions: 0o775))
+      statuses = SYSTEM_INSTALL.merge(path => SYSTEM_INSTALL[path].with(group_id: ADMIN, permissions: 0o1775))
       refused(/\A'#{Regexp.escape(path)}' is writable by group 80;/) { verify(statuses, L::SYSTEM_PATH, SYSTEM_OWNERS) }
     end
   end
@@ -474,7 +486,13 @@ class MacOsLoaderTest < Minitest::Test
     unknown = SYSTEM_INSTALL.merge(L::SYSTEM_PATH => SYSTEM_INSTALL[L::SYSTEM_PATH].with(acl_write_grants: [I::AclWriteGrant::UNKNOWN]))
     refused(/lets an unresolvable principal change it/) { verify(unknown, L::SYSTEM_PATH, SYSTEM_OWNERS) }
 
-    assert_nil verify(grant(SYSTEM_INSTALL, "/Library/Application Support", true, ADMIN), L::SYSTEM_PATH, SYSTEM_OWNERS)
+    # Even on a sticky system directory ("/" here): the entry can grant deleting what is in it.
+    ["/", "/Library", "/Library/Application Support"].product([WHEEL, ADMIN]).each do |path, group|
+      refused(/\A'#{Regexp.escape(path)}' has an access control list entry that lets group #{group} change it/) do
+        verify(grant(SYSTEM_INSTALL, path, true, group), L::SYSTEM_PATH, SYSTEM_OWNERS)
+      end
+    end
+
     assert_nil verify(grant(USER_INSTALL, USER_PATH, false, USER), USER_PATH, USER_OWNERS)
     assert_nil verify(grant(USER_INSTALL, USER_PATH, false, ROOT), USER_PATH, USER_OWNERS)
   end

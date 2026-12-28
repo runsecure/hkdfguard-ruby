@@ -18,6 +18,7 @@ module HkdfGuard
 
         def other_write? = permissions.anybits?(0o002)
         def group_write? = permissions.anybits?(0o020)
+        def sticky? = permissions.anybits?(0o1000)
 
         # The status in File.lstat's terms.
         def self.from_stat(stat, acl_write_grants = nil)

@@ -14,6 +14,9 @@ module HkdfGuard
         # 3. The path: the system-wide install if present, else this account's. Nothing is searched.
         # 4. The file, and every folder above it, owned by root (or, for the per-user install, this
         #    user), writable by no one else - by permission bits or ACL entry - and no symbolic link.
+        #    The exception: wheel or admin may write to the root-owned SHARED_SYSTEM_DIRECTORIES if
+        #    they are sticky. Without the sticky bit a member of admin could, with no password, rename
+        #    the install's folder aside between these checks and dlopen.
         # 5. Signed by the HkdfGuard team's Developer ID (CODE_REQUIREMENT), its certificate unrevoked.
         # 6. A thin arm64 image, version 0.9.4 or later.
         # 7. Unchanged since step 3 (device, inode, size, times; its folder and the one above too).
@@ -253,21 +256,19 @@ module HkdfGuard
                     "location " \
                     "only its owner can modify."
             end
-            if status.group_write? && !shared_admin_directory?(path, status.owner_id, status.group_id)
+            if status.group_write? && !sticky_admin_directory?(path, status)
               raise SecurityCheckError,
                     "'#{path}' is writable by group #{status.group_id}; the HkdfGuard native library is only loaded " \
                     "from a " \
-                    "location only its owner can modify (administrators may also write only to the system " \
-                    "directories " \
-                    "above an install: #{SHARED_SYSTEM_DIRECTORIES.sort.join(', ')})."
+                    "location only its owner can modify (administrators may also write to the system " \
+                    "directories above an install, but only if sticky: " \
+                    "#{SHARED_SYSTEM_DIRECTORIES.sort.join(', ')}). Remove group write (chmod g-w)."
             end
+            # Only a trusted owner may hold an ACL entry. A group never may, not even an administrative
+            # one on a shared system directory: the entry can grant deleting what is in it, whatever
+            # the sticky bit says.
             (status.acl_write_grants || []).each do |grant|
-              allowed = if grant.group
-                          shared_admin_directory?(path, 0, grant.id)
-                        else
-                          grant != AclWriteGrant::UNKNOWN && trusted_owners.include?(grant.id)
-                        end
-              next if allowed
+              next if !grant.group && grant != AclWriteGrant::UNKNOWN && trusted_owners.include?(grant.id)
 
               raise SecurityCheckError,
                     "'#{path}' has an access control list entry that lets #{grant} change it; the HkdfGuard native " \
@@ -352,8 +353,10 @@ module HkdfGuard
                   "#{errno}); refusing to guess or to fall back to another location."
           end
 
-          def shared_admin_directory?(path, owner_id, group_id)
-            owner_id.zero? && ADMINISTRATIVE_GROUPS.include?(group_id) && SHARED_SYSTEM_DIRECTORIES.include?(path)
+          # In a root-owned, sticky directory only root can rename or remove what root owns.
+          def sticky_admin_directory?(path, status)
+            status.owner_id.zero? && status.sticky? && ADMINISTRATIVE_GROUPS.include?(status.group_id) &&
+              SHARED_SYSTEM_DIRECTORIES.include?(path)
           end
 
           def changed_after_load(path)
