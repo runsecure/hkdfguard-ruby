@@ -77,6 +77,44 @@ class ResolvingProtectedCacheCollectionTest < Minitest::Test
     refute collection.invalidate("never-seen")
   end
 
+  # name in its i-th ASCII-case spelling: bit j of i upper-cases letter j.
+  def spelling(name, index) = name.each_char.with_index.map { |c, j| index[j] == 1 ? c.upcase : c }.join
+
+  def test_invalidate_forgets_every_spelling_of_the_name
+    source = Source.new("conn" => "${v}", "Conn" => "${v}", "CONN" => "${v}", "conns" => "${v}", "Host" => "db",
+                        "v" => "old")
+    collection = Collection.new(@ring).add_template_source(source)
+    %w[conn Conn CONN conns Host].each { |name| collection.decrypt(name) }
+    source["v"] = "new"
+
+    assert collection.invalidate("cOnN")
+    assert_equal(%w[new new new old], %w[conn Conn CONN conns].map { |name| collection.decrypt(name) })
+    assert collection.invalidate("HOST")
+    refute collection.invalidate("HOST")
+    assert_raises(ArgumentError) { collection.invalidate(nil) }
+  end
+
+  # Security review P-10: one value can't be cached once for every way of writing its name.
+  def test_spellings_of_one_name_are_kept_up_to_a_limit_the_oldest_forgotten_first
+    limit = Collection::MAX_CACHED_SPELLINGS
+    source = Source.new("value" => "v")
+    (0..limit).each do |i|
+      source[spelling("template", i)] = "${value}"
+      source[spelling("literal", i)] = "x"
+    end
+    collection = Collection.new(@ring).add_template_source(source)
+    (0..limit).each { |i| %w[template literal].each { |name| collection.decrypt(spelling(name, i)) } }
+
+    limit.downto(0) do |i|
+      # The first was forgotten when the last was remembered.
+      looked_up = i.zero? ? 2 : 1
+      %w[template literal].each { |name| collection.decrypt(spelling(name, i)) }
+
+      assert_equal looked_up, source.reads[spelling("template", i)], "template spelling #{i}"
+      assert_equal looked_up, source.sizings[spelling("literal", i)], "literal spelling #{i}"
+    end
+  end
+
   def test_a_value_without_items_is_answered_by_its_source_which_is_remembered
     collection = collection()
 

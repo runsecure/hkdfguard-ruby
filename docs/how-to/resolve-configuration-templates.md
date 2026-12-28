@@ -222,6 +222,10 @@ Some things to know:
   `invalidate(name)` with the template's name, or `clear`. The next lookup resolves it again. A
   resolution already under way when you call either doesn't cache its result. When the ring retires
   the key a resolved value is under, the next lookup resolves the template again.
+- **Names match exactly**, so `Db` and `db` are kept apart, even though HkdfGuard's caches otherwise
+  ignore ASCII case. `invalidate(name)` forgets every spelling that differs only in ASCII case, and
+  at most eight (`MAX_CACHED_SPELLINGS`) are kept at once: a ninth makes the oldest be resolved
+  again on its next lookup.
 - **Add every source and provider before the first lookup.**
 - **Items are resolved one level deep.** An item whose value is itself a template inserts that
   template's text unresolved.

@@ -145,6 +145,47 @@ class FilePerSecretCacheTest < Minitest::Test
     assert_equal "one", c.decrypt("db-password")
   end
 
+  def test_every_spelling_of_a_name_finds_its_file_and_shares_one_value
+    secret("Db-Password", "one")
+    c = cache
+
+    # First by a spelling the folder doesn't hold, so it is found whatever the filesystem.
+    assert_equal "one", c.decrypt("DB-PASSWORD")
+    # Another spelling that read the file again would see the change, or nothing.
+    secret("Db-Password", "two")
+
+    assert_equal "one", c.decrypt("db-password")
+    File.delete(File.join(@dir, "Db-Password"))
+
+    assert_equal "one", c.decrypt("Db-Password")
+    assert_equal 1, c.instance_variable_get(:@values).size
+    assert_nil cache.decrypt("Db-Password")
+  end
+
+  def test_only_ascii_case_is_ignored
+    secret("key", "value")
+    c = cache
+
+    assert_equal "value", c.decrypt("KEY")
+    # The Kelvin sign lower-cases to "k", but isn't one to the binding.
+    assert_nil c.decrypt("\u212Aey")
+  end
+
+  def test_a_refused_file_is_recorded_without_its_own_spelling
+    skip "root owns, and so trusts, the test folder" if root?
+    secret("Prod-Db-Admin", "value")
+    c = cache(HkdfGuard::SecureFile::KeyFileTrust::ADMINISTRATORS_ONLY)
+    error = assert_raises(HkdfGuard::UnauthorizedAccessError) { c.decrypt("PROD-DB-ADMIN") }
+
+    refute_match(/prod-db-admin/i, error.full_message(highlight: false))
+    # With sensitive logging on, it quotes the path opened: the file's own spelling.
+    HkdfGuardTest.with_sensitive_logging(HkdfGuard::Diagnostics::Telemetry::CACHE) do
+      error = assert_raises(HkdfGuard::UnauthorizedAccessError) { c.decrypt("PROD-DB-ADMIN") }
+
+      assert_includes error.message, "Prod-Db-Admin"
+    end
+  end
+
   def test_a_file_in_an_untrusted_location_is_refused_and_not_kept
     skip "root owns, and so trusts, the test folder" if root?
     secret("name", "value")

@@ -22,9 +22,9 @@ module HkdfGuard
     # A name is a file name: see .valid_name?, so it can never reach outside the folder. Any other
     # name, a missing file, a missing folder and an empty file are all reported missing (nil), so the
     # cache can sit in a ProtectedCacheCollection beside sources with other naming rules. A missing
-    # secret isn't remembered. Names are matched exactly, and files are found as the filesystem finds
-    # them: exactly on Linux, ignoring case on Windows and, by default, macOS. A value's binding ignores
-    # ASCII case, so a folder holding two files whose names differ only in case - possible on Linux - is
+    # secret isn't remembered. Names match ignoring ASCII case on every platform, as a value's binding
+    # does: "DB-PASSWORD" finds the file db-password, on Linux too, and every spelling shares one kept
+    # value. So a folder holding two files whose names differ only in case - possible on Linux - is
     # refused for that name with InvalidDataError: either would read as the other. A file longer than
     # MAX_FILE_LENGTH bytes is refused with InvalidDataError; any other failure to read it propagates.
     #
@@ -80,8 +80,8 @@ module HkdfGuard
         @trust = trust
         @key_ring = key_ring
         @format_provider = format_provider
-        # Each loaded secret's value as its file held it. Exact names: each spelling is bound - and
-        # authenticated - separately.
+        # Each loaded secret's value as its file held it. By name in lower case, as the
+        # binding ignores ASCII case: one entry for a file, however its name is spelled.
         @values = {}
         @lock = Mutex.new
       end
@@ -98,18 +98,18 @@ module HkdfGuard
       def value_for(name)
         raise ArgumentError, "A name is required." if name.nil?
 
-        cached = @lock.synchronize { @values[name] }
-        return cached if cached
         return nil unless self.class.valid_name?(name)
 
+        key = name.downcase(:ascii).freeze
+        cached = @lock.synchronize { @values[key] }
+        return cached if cached
+
         value = populate(name) { load(name) }
-        value && @lock.synchronize { @values[name.dup.freeze] ||= value }
+        value && @lock.synchronize { @values[key] ||= value }
       end
 
       def load(name)
         encrypted = read(name)
-        # Checked on a miss too: a spelling with no file of its own still matches the others.
-        refuse_case_twins(name)
         return nil if encrypted.nil?
 
         value = @format_provider.parse(encrypted)
@@ -117,10 +117,13 @@ module HkdfGuard
         value
       end
 
-      # Only names are listed, after the trusted read. A missing folder holds none.
-      def refuse_case_twins(name)
-        folded = name.downcase(:ascii)
-        return unless Dir.each_child(@folder_path).count { |entry| entry.b.downcase(:ascii) == folded.b } > 1
+      # The name, as the folder spells it, of the one entry whose name is name ignoring ASCII case; nil
+      # when there is none, or no folder. Only names are listed here; whether the file is trusted is
+      # for the read to decide.
+      def file_for(name)
+        folded = name.downcase(:ascii).b
+        entries = Dir.each_child(@folder_path).select { |entry| entry.b.downcase(:ascii) == folded }
+        return entries.first if entries.length <= 1
 
         raise InvalidDataError, "The secrets folder holds more than one file with this name in different cases. A " \
                                 "value is bound to its name ignoring case, so either would read as the other; " \
@@ -132,7 +135,10 @@ module HkdfGuard
       # The secret's formatted value from its trusted file, stripped; nil when the file or folder
       # doesn't exist, or the file is empty.
       def read(name)
-        contents = SecureFile::TrustedFile.read(File.join(@folder_path, name), @trust, MAX_FILE_LENGTH)
+        file = file_for(name)
+        return nil if file.nil?
+
+        contents = SecureFile::TrustedFile.read(File.join(@folder_path, file), @trust, MAX_FILE_LENGTH)
         text = contents.force_encoding(Encoding::UTF_8).scrub("\uFFFD").strip
         text.empty? ? nil : text
       rescue FileNotFoundError

@@ -34,6 +34,10 @@ module HkdfGuard
       # and forgotten the same way. Add every source and provider before the first lookup. When the
       # ring retires the key a resolved value is under, the next lookup resolves the template again.
       #
+      # Names match exactly, so "conn" and "CONN" are kept apart, though most sources answer both with
+      # one value: #invalidate forgets every spelling of a name that differs only in ASCII case, and at
+      # most MAX_CACHED_SPELLINGS of them are kept, the oldest forgotten first.
+      #
       # A source that raises fails the lookup, as in ProtectedCacheCollection: add local sources
       # before remote ones.
       class ResolvingProtectedCacheCollection
@@ -41,6 +45,10 @@ module HkdfGuard
 
         # The default max_resolved_length: 1 MiB.
         DEFAULT_MAX_RESOLVED_LENGTH = 1 << 20
+
+        # How many spellings of one name, differing only in ASCII case, are remembered at once; a new
+        # one past that makes the oldest be looked up again.
+        MAX_CACHED_SPELLINGS = 8
 
         Telemetry = Diagnostics::Telemetry::CACHE
         private_constant :Telemetry
@@ -65,6 +73,8 @@ module HkdfGuard
           @template_sources = [].freeze
           @value_providers = [].freeze
           @plain = {}
+          # The names remembered, resolved or plain, by the name in ASCII lower case, oldest first.
+          @spellings = {}
           @gate = Mutex.new
           @generation = 0
         end
@@ -101,15 +111,15 @@ module HkdfGuard
           self
         end
 
-        # Forgets name's resolved value, or which source holds it, so the next lookup reads it again.
-        # True when anything was remembered for name.
+        # Forgets name's resolved value, or which source holds it - and those of every spelling of it
+        # that differs only in ASCII case - so the next lookup reads it again. True when anything was
+        # remembered for name in any spelling.
         def invalidate(name)
-          key = store_key(name)
+          raise ArgumentError, "A name is required." unless name.is_a?(String)
+
           @gate.synchronize do
             @generation += 1
-            resolved = @resolved.remove(key)
-            plain = !@plain.delete(name).nil?
-            plain || resolved
+            (@spellings.delete(name.downcase(:ascii)) || []).map { |spelling| forget(spelling) }.any?
           end
         end
 
@@ -119,6 +129,7 @@ module HkdfGuard
             @generation += 1
             @resolved.clear
             @plain.clear
+            @spellings.clear
           end
           nil
         end
@@ -226,8 +237,30 @@ module HkdfGuard
         end
 
         def remember(name, source, generation)
-          @gate.synchronize { @plain[name] = source if generation == @generation }
+          @gate.synchronize do
+            if generation == @generation
+              @plain[name] = source
+              remembered(name)
+            end
+          end
           :source
+        end
+
+        # Drops what is remembered for name, in this spelling alone. The caller holds @gate.
+        def forget(name)
+          resolved = @resolved.remove(store_key(name))
+          !@plain.delete(name).nil? || resolved
+        end
+
+        # Records that something was stored for name, forgetting the oldest of its spellings when that
+        # makes more than MAX_CACHED_SPELLINGS: whoever chooses the names looked up could otherwise have
+        # one value cached once for every way of writing its name. The caller holds @gate.
+        def remembered(name)
+          spellings = (@spellings[name.downcase(:ascii)] ||= [])
+          return if spellings.include?(name)
+
+          forget(spellings.shift) if spellings.size >= MAX_CACHED_SPELLINGS
+          spellings << name.dup.freeze
         end
 
         # Resolves template and caches the result under name - unless invalidate or clear was called
@@ -246,7 +279,10 @@ module HkdfGuard
               return :missing if written.zero?
 
               @gate.synchronize do
-                @resolved.set(store_key(name), resolved.truncate(written)) if generation == @generation
+                if generation == @generation
+                  @resolved.set(store_key(name), resolved.truncate(written))
+                  remembered(name)
+                end
               end
               return :resolved
             rescue DestinationTooSmallError

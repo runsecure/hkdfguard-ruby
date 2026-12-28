@@ -41,6 +41,8 @@ holds the DEK. Each key uses AES-256-GCM or ChaCha20-Poly1305.
 
 - `hkdfguard-securefile`: `TrustedFile` and `KeyFileTrust`.
 - `hkdfguard-cache`, `-cache-jsonsecretsfile`: protected caches, file-per-secret and JSON secrets files.
+  Both file caches match names ignoring ASCII case on every platform, as values are bound; a folder
+  holding two files whose names differ only in case is refused for that name.
 - `hkdfguard-encryptedconfiguration`: `ProtectedConfiguration` over a Hash, `ENV` or YAML.
 - `hkdfguard-options`, `-options-certificate`: settings read from configuration, validated; certificates
   from PKCS#12 and PEM files or a Linux OpenSSL provider (`tpm2`, `pkcs11`). A PEM certificate file
@@ -60,6 +62,9 @@ holds the DEK. Each key uses AES-256-GCM or ChaCha20-Poly1305.
   over the cloud secret stores. A 404 is a missing secret only when it is the store's own (Secret
   Manager's `NOT_FOUND`, Key Vault's `SecretNotFound`); a proxy's or gateway's raises.
 - `hkdfguard-integration-configurationresolver`: `${name}` templates resolved from the caches.
+  `invalidate(name)` forgets every spelling of the name that differs only in ASCII case.
+  It keeps at most eight such spellings (`MAX_CACHED_SPELLINGS`), so lookups can't cache one value
+  once per spelling.
 
 ### Cache telemetry
 
