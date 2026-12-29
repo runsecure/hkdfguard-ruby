@@ -41,7 +41,7 @@ class LinuxLoaderTest < Minitest::Test
         "/var/lib/dpkg/status" => LinuxLoaderTest.file
       }
       @package_status = "Package: libhkdfguard1\nStatus: install ok installed\nArchitecture: amd64\n" \
-                        "Version: 0.9.5-1\n"
+                        "Version: 0.9.4-1\n"
       @owners = {}
       @owner_queries = []
       @links = { "/lib64" => "usr/lib64" }
@@ -116,7 +116,7 @@ class LinuxLoaderTest < Minitest::Test
   def test_a_standard_install_loads
     library = loader.load
 
-    assert_equal [:handle, LIBRARY, "0.9.5"], [library.handle, library.path, library.version]
+    assert_equal [:handle, LIBRARY, "0.9.4"], [library.handle, library.path, library.version]
     assert_equal ["/usr/lib64/ld-linux-x86-64.so.2", LIBRARY, {}], @system.listed
     assert_empty @system.closed
   end
@@ -144,6 +144,38 @@ class LinuxLoaderTest < Minitest::Test
 
   # Version
 
+  # The library with a note stating version, and nothing it depends on.
+  def state_version(version)
+    @system.files[LIBRARY] = LinuxElfTest.note_image(LinuxElfTest.version_note(version))
+  end
+
+  def test_the_version_the_library_states_decides_whatever_a_package_records
+    state_version("0.9.3")
+    refused(/ is HkdfGuard native library version 0\.9\.3, older than the minimum/) { loader.load }
+    state_version("latest")
+    refused(/states a version this gem can't read, "latest"/) { loader.load }
+    @system.files[LIBRARY] = "not ELF" * 20
+    refused(/is not a well-formed ELF shared object/) { loader.load }
+    assert_nil @system.listed
+
+    state_version("0.9.5")
+    ["", @system.package_status.sub("0.9.4", "0.9.0"), Errno::EIO.new].each do |record|
+      @system.package_status = record
+
+      assert_equal "0.9.5", loader.load.version
+    end
+    assert_empty @system.owner_queries
+  end
+
+  def test_a_package_recorded_at_a_release_that_states_its_version_isnt_the_file
+    @system.package_status = @system.package_status.sub("0.9.4", "0.9.5")
+    refused(/\AThe installed libhkdfguard1 package is version 0\.9\.5-1, but .* the file is not that package's/) do
+      loader.load
+    end
+
+    assert_nil @system.listed
+  end
+
   def test_rpm_isnt_asked_when_dpkg_has_the_package
     loader.load
 
@@ -157,14 +189,14 @@ class LinuxLoaderTest < Minitest::Test
     @system.links[library] = "libhkdfguard.so.1.0"
     @system.statuses[real] = self.class.file
     @system.image = real
-    @system.owners = { library => "libhkdfguard1 1.0.0\n", real => "other 1.0\n" }
+    @system.owners = { library => "libhkdfguard1 0.9.4\n", real => "other 1.0\n" }
 
-    assert_equal "1.0.0", loader.load.version
+    assert_equal "0.9.4", loader.load.version
     assert_equal [["/usr/bin/rpm", real], ["/usr/bin/rpm", library]], @system.owner_queries
   end
 
   def test_an_old_or_unrecorded_library_is_refused_before_anything_is_loaded
-    @system.package_status = @system.package_status.sub("0.9.5", "0.9.3")
+    @system.package_status = @system.package_status.sub("0.9.4", "0.9.3")
     refused(/\A'#{Regexp.escape(LIBRARY)}' is HkdfGuard native library version 0\.9\.3-1 .* older than the minimum/) do
       loader.load
     end

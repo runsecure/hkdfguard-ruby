@@ -96,6 +96,74 @@ class LinuxElfTest < Minitest::Test
     refused(bad, "a dependency name runs past its string table", :read_dynamic)
   end
 
+  # One note, its name and contents padded to alignment.
+  def self.note(name, type, contents, alignment = 4)
+    pad = ->(bytes) { bytes + ("\0".b * (-bytes.bytesize % alignment)) }
+    pad.call(pad.call([name.bytesize, contents.bytesize, type].pack("V3") + name.b) + contents.b)
+  end
+
+  def self.version_note(version, alignment = 4) = note("HKDFGuard\0", 1, version, alignment)
+
+  # A minimal ELF image with one PT_NOTE segment, of alignment, per element of segments.
+  def self.note_image(*segments, alignment: 4)
+    offset = 64 + (56 * segments.size)
+    program = segments.map do |segment|
+      size = segment.bytesize
+      [4, 4, offset, 0, 0, size, size, alignment].pack("V2Q<6").tap { offset += size }
+    end
+    header = "\x7FELF".b + [2, 1, 1].pack("C3") + ("\0".b * 9) + [3, 0xB7, 1, 0, 64, 0, 0, 64, 56, segments.size, 64, 0,
+                                                                  0].pack("v2VQ<3Vv6")
+    header + program.join + segments.join
+  end
+
+  def version_of(image)
+    Elf.read_version_note("/lib/x.so", lambda { |offset, count|
+      image.byteslice(offset, count)&.then { _1.bytesize == count ? _1 : nil }
+    })
+  end
+
+  def note(...) = self.class.note(...)
+  def version_note(...) = self.class.version_note(...)
+  def note_image(...) = self.class.note_image(...)
+
+  def test_the_version_note_is_found_among_others
+    build_id = note("GNU\0", 3, "\0" * 20)
+    {
+      "alone" => note_image(version_note("0.9.5")),
+      "after the build id" => note_image(build_id + version_note("0.9.5")),
+      "in a later segment" => note_image(build_id, version_note("0.9.5")),
+      "in an 8-byte aligned one" => note_image(note("GNU\0", 5, "\0" * 12, 8) + version_note("0.9.5", 8),
+                                               alignment: 8),
+      "without trailing padding" => note_image(version_note("0.9.5").byteslice(0, 24 + 5)),
+      "beside another type of it" => note_image(note("HKDFGuard\0", 2, "x") + version_note("0.9.5"))
+    }.each { |what, image| assert_equal "0.9.5", version_of(image), what }
+  end
+
+  def test_a_file_without_a_version_note_states_none
+    {
+      "no note segment" => Image.new.bytes,
+      "only a build id" => note_image(note("GNU\0", 3, "\0" * 20)),
+      "a similar name" => note_image(note("HKDFGuard", 1, "0.9.5")),
+      "an empty segment" => note_image("")
+    }.each { |what, image| assert_nil version_of(image), what }
+  end
+
+  def test_malformed_notes_and_two_versions_are_refused
+    oversized = ->(at) { note_image(version_note("0.9.5").tap { _1[at, 4] = [0xFFFFFFFF].pack("V") }) }
+    {
+      "it states its version twice" => [note_image(version_note("0.9.5") + version_note("9.9.9")),
+                                        note_image(version_note("0.9.5"), version_note("0.9.5"))],
+      "a note runs past its segment" => [oversized.call(4), oversized.call(0)],
+      "a note is cut short" => [note_image(version_note("0.9.5") + "\1\0\0\0")],
+      "its note segment runs past the end of the file" => [note_image(version_note("0.9.5"))[0...-8]]
+    }.each do |reason, images|
+      images.each do |image|
+        error = assert_raises(HkdfGuard::SecurityCheckError, reason) { version_of(image) }
+        assert_equal "'/lib/x.so' is not a well-formed ELF shared object: #{reason}.", error.message
+      end
+    end
+  end
+
   def test_a_static_file_has_no_interpreter_and_nothing_needed
     image = Image.new(interpreter: nil, needed: [])
 

@@ -19,8 +19,10 @@ holds the DEK. Each key uses AES-256-GCM or ChaCha20-Poly1305.
   1.x (from 1.6), `openssl` 3.2 to 4.x, `opentelemetry-api` 1.x (from 1.4), and for the AWS cache
   `aws-sdk-secretsmanager` 1.x (from 1.100). A later major version needs a later HkdfGuard release.
 - **The native library 0.9.4 or later** on every host that opens key files: macOS (Apple silicon, 13
-  or later), Linux and Windows. The loaders refuse anything older; on Linux the version is the one dpkg
-  or rpm records for the package that owns the library, and a library no package owns is refused. The
+  or later), Linux and Windows. The loaders refuse anything older. On Linux the version is the one the
+  library states itself, which it does from 0.9.5 on. For 0.9.4 it is the installed dpkg or RPM
+  package's, so a 0.9.4 library copied from the container overlay image or the tarball is refused;
+  0.9.5's loads. The
   macOS loader uses a per-user install only after
   `HkdfGuard::Native::Interop.allow_mac_user_install`. The macOS loader also refuses to
   load with any `DYLD_*` variable set that could redirect it, the two `DYLD_FALLBACK_*` ones

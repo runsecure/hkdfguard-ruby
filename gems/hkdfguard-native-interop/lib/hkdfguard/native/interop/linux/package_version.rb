@@ -4,13 +4,17 @@ module HkdfGuard
   module Native
     module Interop
       module Linux
-        # The Linux library's version floor. Unlike the Windows and macOS libraries, libhkdfguard.so.1
-        # carries no version of its own that this gem can read: the file is installed under its SONAME,
-        # and no signature covers it. What records its version is the package manager: dpkg's status
+        # The Linux library's version floor. From 0.9.5 on, libhkdfguard.so.1 states its version in an ELF
+        # note, read from the file itself before it is loaded (Elf.read_version_note). So the version is
+        # the loaded file's own, however it was installed: by a package, from the container overlay image,
+        # or from the standalone tarball. It is the file's word about itself, not proof; the path checks
+        # are what stop anyone but root from replacing the file.
+        #
+        # An older library has no note, and its version is the package manager's record: dpkg's status
         # file, which is root's, like the library; or, where dpkg has no record of it, rpm, asked which
-        # installed package owns the file. A library neither has an installed record of (copied into place
-        # by hand, or installed by another package manager) has no version that can be established, and is
-        # refused.
+        # installed package owns the file. A library with neither a note nor an installed record has no
+        # version that can be established, and is refused. So is one without a note whose package is
+        # recorded at 0.9.5 or later: that release's file has one, so this file is not the package's.
         module PackageVersion
           # The Debian package that installs the library.
           PACKAGE = "libhkdfguard1"
@@ -27,10 +31,15 @@ module HkdfGuard
           # wrapped-key sessions and the current wrapped-payload format. A release that fixes a security
           # issue raises it, so a host still carrying an older package is refused rather than used.
           MINIMUM_LIBRARY_VERSION = [0, 9, 4].freeze
+          # The first release whose library states its own version.
+          FIRST_VERSION_WITH_NOTE = [0, 9, 5].freeze
+          # A stated version, as Cargo writes it: unlike a package's, no epoch or revision, and "-" starts
+          # a pre-release.
+          STATED_VERSION = /\A([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?\z/
           ARCHITECTURES = { "x86_64" => "amd64", "amd64" => "amd64", "x64" => "amd64",
                             "aarch64" => "arm64", "arm64" => "arm64" }.freeze
           MAX_NUMBER = 0xFFFF
-          private_constant :ARCHITECTURES, :MAX_NUMBER
+          private_constant :STATED_VERSION, :ARCHITECTURES, :MAX_NUMBER
 
           module_function
 
@@ -67,15 +76,36 @@ module HkdfGuard
             version if lines.size == 1 && version && rest.empty? && names.include?(name)
           end
 
-          # text, a package's version, as "major.minor.patch". Refuses the library at path unless text is
-          # MINIMUM_LIBRARY_VERSION or later; nil is a package neither dpkg nor rpm has a record of.
+          # text, the version the library at path states in its note, as "major.minor.patch". Refuses the
+          # library unless that is MINIMUM_LIBRARY_VERSION or later.
+          def require_stated(path, text)
+            minimum = MINIMUM_LIBRARY_VERSION.join(".")
+            version, prerelease = parse_stated(text)
+            if version.nil?
+              raise SecurityCheckError,
+                    "'#{path}' states a version this gem can't read, #{text.inspect} (expected major.minor.patch), " \
+                    "so it can't be shown to be version #{minimum} or later."
+            end
+            return version.join(".") unless older?(version, prerelease, MINIMUM_LIBRARY_VERSION)
+
+            raise SecurityCheckError,
+                  "'#{path}' is HkdfGuard native library version #{text}, older than the minimum this gem accepts " \
+                  "(#{minimum}); install a current release."
+          end
+
+          # text, a package's version, as "major.minor.patch". Refuses the library at path, which has no
+          # version note, unless text is MINIMUM_LIBRARY_VERSION or later and before
+          # FIRST_VERSION_WITH_NOTE; nil is a package neither dpkg nor rpm has a record of.
           def require_minimum(path, architecture, text)
             minimum = MINIMUM_LIBRARY_VERSION.join(".")
             if text.nil?
               raise SecurityCheckError,
-                    "'#{path}' exists, but neither dpkg nor rpm records it as installed by the #{PACKAGE} package " \
-                    "for #{architecture} (hkdfguard-libs on Fedora-family RPM distributions), so its version can't " \
-                    "be established; this gem accepts only version #{minimum} or later. Install the #{PACKAGE} package."
+                    "'#{path}' doesn't state its version, as the library does from " \
+                    "#{FIRST_VERSION_WITH_NOTE.join('.')} on, and neither dpkg nor rpm records it as " \
+                    "installed by the #{PACKAGE} package for #{architecture} (hkdfguard-libs on Fedora-family RPM " \
+                    "distributions), so its version can't be established; this gem accepts only version " \
+                    "#{minimum} or later. Install a current #{PACKAGE} package, or the library from a current " \
+                    "release's overlay image or tarball."
             end
             version, prerelease = parse(text)
             if version.nil?
@@ -83,13 +113,30 @@ module HkdfGuard
                     "The installed #{PACKAGE} package's version, '#{text}', is not one this gem can read (expected " \
                     "major.minor.patch), so '#{path}' can't be shown to be version #{minimum} or later."
             end
-            # A pre-release (1.0.0~rc1) sorts before the release it names.
-            order = version <=> MINIMUM_LIBRARY_VERSION
-            return version.join(".") if order.positive? || (order.zero? && !prerelease)
+            if older?(version, prerelease, MINIMUM_LIBRARY_VERSION)
+              raise SecurityCheckError,
+                    "'#{path}' is HkdfGuard native library version #{text} (the installed #{PACKAGE} package), " \
+                    "older than the minimum this gem accepts (#{minimum}); install a current release."
+            end
+            return version.join(".") if older?(version, prerelease, FIRST_VERSION_WITH_NOTE)
 
             raise SecurityCheckError,
-                  "'#{path}' is HkdfGuard native library version #{text} (the installed #{PACKAGE} package), older " \
-                  "than the minimum this gem accepts (#{minimum}); install a current release."
+                  "The installed #{PACKAGE} package is version #{text}, but '#{path}' doesn't state its version, as " \
+                  "the library does from #{FIRST_VERSION_WITH_NOTE.join('.')} on: the file is not that package's, " \
+                  "and may be older. Reinstall the package."
+          end
+
+          # Whether version sorts before other: a pre-release sorts before the release it names.
+          def older?(version, prerelease, other)
+            order = version <=> other
+            order.negative? || (order.zero? && prerelease)
+          end
+
+          # [[major, minor, patch], prerelease] from the version in the library's note, or nil.
+          def parse_stated(text)
+            match = STATED_VERSION.match(text.b) or return nil
+            version = match.captures.first(3).map { |digits| Integer(digits, 10) }
+            [version, !match[4].nil?] if version.max <= MAX_NUMBER
           end
 
           # [[major, minor, patch], prerelease] from a Debian package version ([epoch:]upstream[-revision]),
@@ -117,7 +164,7 @@ module HkdfGuard
               fields[name] = value.strip
             end
           end
-          private_class_method :read_stanza
+          private_class_method :read_stanza, :older?
         end
       end
     end

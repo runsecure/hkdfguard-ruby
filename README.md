@@ -109,9 +109,11 @@ opened only by its absolute path, and only after `hkdfguard-native-interop` has 
   load is refused) and in the current one, the Ruby executable's `DT_RPATH` (searched before
   `LD_LIBRARY_PATH`, so each of its directories must be root's too, `$ORIGIN` being the executable's
   directory), every object the dynamic linker would load (asked in list mode, which runs none of them),
-  and after loading, every object it did load. The package that installed the library, by dpkg's or rpm's
-  own record, must be `libhkdfguard1` (`hkdfguard-libs` on Fedora-family distributions) 0.9.4 or later;
-  a library no package owns is refused. Require the HkdfGuard gems before changing the process
+  and after loading, every object it did load. The library must be 0.9.4 or later: by the version it
+  states in an ELF note, which it has from 0.9.5 on however it was installed (a package, the container
+  overlay image or the tarball), or, for 0.9.4, which has none, by dpkg's or rpm's record of its package,
+  `libhkdfguard1` (`hkdfguard-libs` on Fedora-family distributions). A library with neither is refused,
+  and so is one without a note whose package is recorded as 0.9.5 or later. Require the HkdfGuard gems before changing the process
   title (`Process.setproctitle`, `$0 =`).
 - **Windows**: `%ProgramFiles%\HkdfGuard\v1\HkdfGuard.dll`, its ACLs, publisher signature (refused
   if its certificate is revoked or explicitly distrusted), PE header and version, with imports from

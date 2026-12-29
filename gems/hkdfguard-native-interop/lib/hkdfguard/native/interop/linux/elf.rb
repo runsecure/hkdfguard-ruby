@@ -5,8 +5,8 @@ module HkdfGuard
     module Interop
       module Linux
         # Reads what the Linux loader needs from a 64-bit little-endian ELF file: its interpreter
-        # (PT_INTERP), the names it depends on (DT_NEEDED) and its library search paths (DT_RPATH,
-        # DT_RUNPATH). Every region read is bounded, and
+        # (PT_INTERP), the names it depends on (DT_NEEDED), its library search paths (DT_RPATH,
+        # DT_RUNPATH) and the version the native library states in a note (PT_NOTE). Every region read is bounded, and
         # anything malformed is refused rather than guessed at. read is (offset, count) -> exactly
         # count bytes, or nil when the file is shorter.
         module Elf
@@ -20,6 +20,11 @@ module HkdfGuard
           PT_LOAD = 1
           PT_DYNAMIC = 2
           PT_INTERP = 3
+          PT_NOTE = 4
+          NOTE_HEADER_SIZE = 12
+          # The owner and type of the note holding the native library's version.
+          VERSION_NOTE_NAME = "HKDFGuard\0".b.freeze
+          VERSION_NOTE_TYPE = 1
           DT_NULL = 0
           DT_NEEDED = 1
           DT_STRTAB = 5
@@ -53,6 +58,47 @@ module HkdfGuard
               return raw.byteslice(0, ending).force_encoding(Encoding::UTF_8)
             end
             nil
+          end
+
+          # The version the native library states in its own note: owner "HKDFGuard", type 1, the version
+          # as text (hkdfguard-native-linux, src/version_note.rs). nil for a file without one, as every
+          # release before 0.9.5 is. Malformed notes, or two version notes, are refused.
+          def read_version_note(path, read)
+            table, entry_size, count = program_headers(path, read)
+            versions = count.times.flat_map do |i|
+              entry = table.byteslice(i * entry_size, entry_size)
+              next [] unless entry.unpack1("V") == PT_NOTE
+
+              offset = to_offset(path, entry.unpack1("Q<", offset: 8))
+              size = to_size(path, entry.unpack1("Q<", offset: 32), "note segment")
+              # A note's name and contents are each padded to the segment's alignment, 4 or 8.
+              alignment = entry.unpack1("Q<", offset: 48) == 8 ? 8 : 4
+              version_notes(path, region(path, read, offset, size, "note segment"), alignment)
+            end
+            raise malformed(path, "it states its version twice") if versions.size > 1
+
+            versions.first
+          end
+
+          # The contents of every version note in segment.
+          def version_notes(path, segment, alignment)
+            versions = []
+            at = 0
+            while at < segment.bytesize
+              left = segment.bytesize - at
+              raise malformed(path, "a note is cut short") if left < NOTE_HEADER_SIZE
+
+              name_size, contents_size, type = segment.unpack("V3", offset: at)
+              contents_at = (NOTE_HEADER_SIZE + name_size).ceildiv(alignment) * alignment
+              ending = contents_at + contents_size
+              raise malformed(path, "a note runs past its segment") if ending > left
+
+              if type == VERSION_NOTE_TYPE && segment.byteslice(at + NOTE_HEADER_SIZE, name_size) == VERSION_NOTE_NAME
+                versions << segment.byteslice(at + contents_at, contents_size)
+              end
+              at += ending.ceildiv(alignment) * alignment
+            end
+            versions
           end
 
           # The names in the file's DT_NEEDED entries, in order.
@@ -176,8 +222,8 @@ module HkdfGuard
             SecurityCheckError.new("'#{path}' is not a well-formed ELF shared object: #{reason}.")
           end
 
-          private_class_method :segments, :dynamic_entries, :string_table_bytes, :string_at, :program_headers, :region,
-                               :to_offset, :to_size, :malformed
+          private_class_method :version_notes, :segments, :dynamic_entries, :string_table_bytes, :string_at,
+                               :program_headers, :region, :to_offset, :to_size, :malformed
         end
       end
     end

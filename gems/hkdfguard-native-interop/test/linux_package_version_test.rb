@@ -52,11 +52,34 @@ class LinuxPackageVersionTest < Minitest::Test
     assert_equal [0, 9, 4], P::MINIMUM_LIBRARY_VERSION
   end
 
-  def test_the_minimum_and_above_are_accepted
+  def test_releases_from_the_minimum_that_have_no_note_are_accepted
     { "0.9.4" => "0.9.4", "0.9.4-1" => "0.9.4", "0.9.4-1ubuntu1~24.04" => "0.9.4", "1:0.9.4-1" => "0.9.4",
-      "0.9.4+build.7-1" => "0.9.4", "0.9.4.1" => "0.9.4", "0.9.5~rc1" => "0.9.5", "0.9.10" => "0.9.10",
-      "0.10.0-1" => "0.10.0", "1.0.0" => "1.0.0" }.each do |text, version|
+      "0.9.4+build.7-1" => "0.9.4", "0.9.4.1" => "0.9.4", "0.9.5~rc1" => "0.9.5" }.each do |text, version|
       assert_equal version, check(installed(text)), text
+    end
+  end
+
+  # From 0.9.5 on, the package's file has a version note: one without isn't the package's.
+  def test_without_a_note_a_package_whose_file_would_have_one_is_refused
+    %w[0.9.5 0.9.5-1 0.9.5-1~ubuntu24.04.1 0.9.10 0.10.0-1 1.0.0 1:0.9.5-1].each do |version|
+      refused(["not that package's", version], version) { check(installed(version)) }
+    end
+  end
+
+  def test_a_stated_version_from_the_minimum_on_is_accepted
+    { "0.9.4" => "0.9.4", "0.9.5" => "0.9.5", "0.9.5-rc.1" => "0.9.5", "0.9.10" => "0.9.10", "0.10.0" => "0.10.0",
+      "1.0.0-alpha-2" => "1.0.0", "65535.65535.65535" => "65535.65535.65535" }.each do |text, version|
+      assert_equal version, P.require_stated(LIBRARY, text), text
+    end
+  end
+
+  def test_a_stated_version_too_old_or_unreadable_is_refused
+    %w[0.9.3 0.9.4-rc.1 0.8.65535 0.0.0].each do |version|
+      refused(["older than the minimum", "0.9.4", version], version) { P.require_stated(LIBRARY, version) }
+    end
+    ["", "0.9", "0.9.5.1", "v0.9.5", "0.9.5-", "0.9.5~rc1", "0.9.5 ", "0.9.5\n", "0.9.5\0", "1:0.9.5", "+1.0.0",
+     "1.0.65536", "1..0", "1.0.0-a\nb", "0.9.5\xFF".b].each do |version|
+      refused("can't read", version.inspect) { P.require_stated(LIBRARY, version) }
     end
   end
 

@@ -16,10 +16,11 @@ module HkdfGuard
         #    component at a time, each checked where it lies. Linux has no platform code signature:
         #    a release is verified with Sigstore/cosign when the package is installed, so path
         #    integrity is what this loader enforces.
-        # 3. Version: the installed package must be at least MINIMUM_LIBRARY_VERSION, as dpkg records
-        #    libhkdfguard1, or else as rpm reports the package that owns the file (PackageVersion) -
-        #    checked before dlopen, so an older release's code never runs here. The file carries no
-        #    version of its own, so one that neither records as installed is refused.
+        # 3. Version: the library must be at least MINIMUM_LIBRARY_VERSION, by the version it states in its
+        #    own ELF note, or, for a release before 0.9.5, which has none, by its installed package's: as
+        #    dpkg records libhkdfguard1, or else as rpm reports the package that owns the file
+        #    (PackageVersion) - checked before dlopen, so an older release's code never runs here. A
+        #    library with neither is refused.
         # 4. Environment: every LD_LIBRARY_PATH directory and every path-named LD_PRELOAD or LD_AUDIT
         #    object, in the environment the process started with (/proc/self/environ, read when this
         #    gem is required) and the current one, must pass the same checks; none may be relative,
@@ -63,11 +64,11 @@ module HkdfGuard
             @system = system
           end
 
-          # Verifies and opens the library: a LoadedLibrary, its version the installed package's.
+          # Verifies and opens the library: a LoadedLibrary, its version the one it states or else its package's.
           def load
             chosen = choose_path(self.class.candidate_paths(@system.architecture), @system.method(:probe))
             path = resolve_trusted(chosen, :regular_file)
-            version = verify_package_version(path, chosen)
+            version = verify_version(path, chosen)
             initial = startup_environment(@system.initial_environment)
             verify_environment(read_environment(@system.method(:env), initial)) do |location, type|
               resolve_trusted(location, type, allow_missing: true)
@@ -114,6 +115,18 @@ module HkdfGuard
                   "The HkdfGuard native KMS library is not installed. Install the libhkdfguard1 package " \
                   "(hkdfguard-libs on RPM distributions); it is loaded only from " \
                   "#{candidates.map { "'#{_1}'" }.join(' or ')}."
+          end
+
+          # The version of the library at path (found at chosen), major.minor.patch: the one it states
+          # itself, or, for a release too old to, its package's. One too old, or that can't be told, is
+          # refused.
+          def verify_version(path, chosen)
+            stated = begin
+              Elf.read_version_note(path, reader(path))
+            rescue SystemCallError, IOError => e
+              raise SecurityCheckError, "Could not read the version '#{path}' states: #{e.message}"
+            end
+            stated ? PackageVersion.require_stated(path, stated) : verify_package_version(path, chosen)
           end
 
           # The version of the package that installed path, major.minor.patch: dpkg's record, or where
