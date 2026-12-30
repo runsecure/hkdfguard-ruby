@@ -363,9 +363,10 @@ class CertificateOptionsLoaderTest < Minitest::Test
   end
 
   # A TPM 2.0 key file as tpm2-openssl writes one, as far as the loader looks: the SEQUENCE and the key's type.
-  def tpm_key_der(type = 3)
+  # size, of the rest: over 127 bytes in all, the SEQUENCE's length takes the long form.
+  def tpm_key_der(type = 3, size: 200)
     type = OpenSSL::ASN1::ObjectId("2.23.133.10.1.#{type}")
-    OpenSSL::ASN1::Sequence([type, OpenSSL::ASN1::OctetString("x" * 200)]).to_der
+    OpenSSL::ASN1::Sequence([type, OpenSSL::ASN1::OctetString("x" * size)]).to_der
   end
 
   def tpm_key(der = tpm_key_der)
@@ -400,7 +401,8 @@ class CertificateOptionsLoaderTest < Minitest::Test
 
   def test_a_tpm_key_blob_is_read_through_its_providers_decoder
     key = OpenSSL::PKey.read(server.key_pem)
-    blobs = [tpm_key, "a comment\n#{tpm_key}", tpm_key_der, tpm_key_der(4), tpm_key_der(5)]
+    blobs = [tpm_key, "a comment\n#{tpm_key}", tpm_key_der, tpm_key_der(4), tpm_key_der(5),
+             tpm_key_der(size: 20)]
     blobs.each_with_index do |blob, index|
       path = linux_path(write("tpm#{index}.key", blob))
 
@@ -415,8 +417,9 @@ class CertificateOptionsLoaderTest < Minitest::Test
   # OpenSSL would open each: a key in the clear, around File.AllowUnprotectedPrivateKey.
   def test_a_key_file_that_isnt_a_tpm_key_blob_is_refused_unread
     der = OpenSSL::PKey.read(server.key_pem).private_to_der
-    [server.key_pem, der, tpm_key + server.key_pem, server.key_pem + tpm_key, tpm_key(der), "", "0", "junk"]
-      .each_with_index do |contents, index|
+    # The last says its length takes four bytes, and ends there.
+    [server.key_pem, der, tpm_key + server.key_pem, server.key_pem + tpm_key, tpm_key(der), "", "0", "junk",
+     "\x30\x84".b].each_with_index do |contents, index|
       options = linux_options(key_uri: linux_path(write("plain#{index}.key", contents)))
       error = assert_raises(HkdfGuard::CryptographicError) { load_from_provider(->(*) { flunk "it was opened" }, options) }
 

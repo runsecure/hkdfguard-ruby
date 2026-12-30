@@ -168,7 +168,12 @@ class LinuxPackageOwnerTest < Minitest::Test
     @owned = "/usr/lib64/libc.so.6"
   end
 
+  # rpm can be installed where it isn't the package manager, as on GitHub's Ubuntu runners: its database
+  # is empty there, and no package owns anything.
   def test_rpm_names_the_owning_package_and_its_version
+    unless system(P::RPM_PATH, "--query", "glibc", out: File::NULL, err: File::NULL)
+      skip "rpm didn't install this system's glibc"
+    end
     output = @system.query_package_owner(P::RPM_PATH, @owned)
 
     refute_nil P.owner_version(output, ["glibc"]), output

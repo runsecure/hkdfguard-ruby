@@ -142,8 +142,6 @@ module HkdfGuard
       # every payload, so data without one can't be told from data corrupted in transit.
       def check_crc32c(expected, payload, name)
         if expected.nil?
-          return if payload.empty?
-
           raise CryptographicError, "The payload of #{LoggedNames.secret(name)} came without its CRC32C, " \
                                     "so it can't be checked for corruption in transit."
         end

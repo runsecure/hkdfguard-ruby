@@ -166,12 +166,20 @@ class HttpTransportTest < Minitest::Test
   end
 
   def test_without_a_timeout_nothing_watches_the_exchange
-    fake = vault.json("GET", "/v1/x", { "a" => 1 })
+    during = nil
+    fake = vault.on("GET", "/v1/x") do
+      during = Thread.list.size
+      [200, {}, "{}"]
+    end
+    # Ruby's Timeout keeps a thread from its first use on, which connecting may be: used before counting.
+    Timeout.timeout(1) { nil }
     threads = Thread.list.size
     response = transport(fake).request("GET", "x", timeout: nil, read_limit: 1024)
 
     assert_equal 200, response.status
-    assert_operator Thread.list.size, :<=, threads
+    # Counted while the exchange runs, when the one more is the fake Vault's own, answering it. Counted
+    # after, that one may or may not have ended.
+    assert_operator during, :<=, threads + 1
   end
 
   def test_headers_trickled_in_time_out_with_the_whole_request

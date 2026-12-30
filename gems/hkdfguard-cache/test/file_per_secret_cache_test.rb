@@ -176,6 +176,25 @@ class FilePerSecretCacheTest < Minitest::Test
     assert_equal "one", c.decrypt("db-password")
   end
 
+  # The same whatever the test folder's filesystem: its listing is given, not made.
+  def test_a_listing_with_two_cases_of_a_name_is_refused
+    secret("db-password", "one")
+    c = cache
+
+    Dir.stub(:children, %w[db-password DB-Password]) do
+      error = assert_raises(HkdfGuard::InvalidDataError) { c.decrypt("db-password") }
+
+      assert_match(/more than one file with this name in different cases/, error.message)
+      refute_match(/db-password/i, error.message)
+    end
+  end
+
+  def test_a_file_removed_between_the_listing_and_the_read_is_missing
+    c = cache
+
+    Dir.stub(:children, ["gone"]) { assert_nil c.decrypt("gone") }
+  end
+
   def test_every_spelling_of_a_name_finds_its_file_and_shares_one_value
     secret("Db-Password", "one")
     c = cache

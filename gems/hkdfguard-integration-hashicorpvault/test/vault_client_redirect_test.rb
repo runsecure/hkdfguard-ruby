@@ -13,6 +13,13 @@ class VaultClientRedirectTest < Minitest::Test
     assert_equal [418, "teapot", "t"], [response.status, response.body, response["x-thing"]]
   end
 
+  def test_a_client_without_a_token_holds_none_to_redact
+    fake = vault.json("GET", "/v1/other", { "data" => { "id" => "keep" } })
+
+    assert_equal "keep", client(fake, token: nil).read("other").data["id"]
+    assert_nil fake.received.first["x-vault-token"]
+  end
+
   # Redirects
 
   def redirecting(status, location, follow: true, **settings)

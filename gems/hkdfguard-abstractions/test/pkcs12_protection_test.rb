@@ -122,4 +122,26 @@ class Pkcs12ProtectionTest < Minitest::Test
       assert_equal NOT_PKCS12, reason(PFX.der([bag], mac: true)), bag.to_der.inspect
     end
   end
+
+  def test_an_encrypted_private_key_is_told_from_one_in_the_clear
+    key = Certs.client.key
+
+    assert PROTECTION.encrypted_private_key?(key.private_to_der("aes-256-cbc", "pem-pass"))
+    refute PROTECTION.encrypted_private_key?(key.private_to_der)
+    refute PROTECTION.encrypted_private_key?(key.to_der)
+  end
+
+  def test_only_a_whole_encrypted_private_key_and_nothing_else_is_one
+    whole = Certs.client.key.private_to_der("aes-256-cbc", "pem-pass")
+    algorithm = A::Sequence.new([A::ObjectId.new("1.2.840.113549.1.5.13")])
+    data = A::OctetString.new("x")
+    shaped = ->(*members) { A::Sequence.new(members).to_der }
+
+    assert PROTECTION.encrypted_private_key?(shaped.call(algorithm, data))
+    ["", "not der", whole + "\0".b, whole.byteslice(0, whole.bytesize - 1), shaped.call(algorithm),
+     shaped.call(algorithm, data, data), shaped.call(algorithm, A::Integer.new(1)),
+     shaped.call(A::Sequence.new([A::Integer.new(1)]), data)].each do |der|
+      refute PROTECTION.encrypted_private_key?(der.b), der.inspect
+    end
+  end
 end

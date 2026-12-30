@@ -128,6 +128,7 @@ class LinuxElfTest < Minitest::Test
 
   def test_the_version_note_is_found_among_others
     build_id = note("GNU\0", 3, "\0" * 20)
+
     {
       "alone" => note_image(version_note("0.9.5")),
       "after the build id" => note_image(build_id + version_note("0.9.5")),
@@ -154,7 +155,7 @@ class LinuxElfTest < Minitest::Test
       "it states its version twice" => [note_image(version_note("0.9.5") + version_note("9.9.9")),
                                         note_image(version_note("0.9.5"), version_note("0.9.5"))],
       "a note runs past its segment" => [oversized.call(4), oversized.call(0)],
-      "a note is cut short" => [note_image(version_note("0.9.5") + "\1\0\0\0")],
+      "a note is cut short" => [note_image("#{version_note('0.9.5')}\1\0\0\0")],
       "its note segment runs past the end of the file" => [note_image(version_note("0.9.5"))[0...-8]]
     }.each do |reason, images|
       images.each do |image|

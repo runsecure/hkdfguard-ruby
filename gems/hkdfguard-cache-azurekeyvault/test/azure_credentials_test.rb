@@ -224,6 +224,11 @@ class AzureCredentialsTest < Minitest::Test
       assert_equal "The managed identity endpoint's answer isn't an access token.",
                    assert_raises(C::AzureCredentialError) { credential.call(path).token(SCOPE) }.message
     end
+    # Fails at once on every system; Windows retries a refused connection for as long as the timeout below.
+    fake.on("GET", "/cut") { :close }
+
+    assert_match(/\ANo managed identity endpoint answered \((?!it took more than).+\)\.\z/,
+                 assert_raises(C::AzureCredentialError) { credential.call("/cut").token(SCOPE) }.message)
     gone = server
     address = gone.address
     gone.close

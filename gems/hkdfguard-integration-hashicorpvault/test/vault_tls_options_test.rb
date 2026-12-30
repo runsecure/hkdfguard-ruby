@@ -49,6 +49,14 @@ class VaultTlsOptionsTest < Minitest::Test
     File.stub(:file?, false) do
       File.stub(:directory?, true) { refute_predicate O.new.settings, :custom_roots? }
     end
+    added = []
+    store = OpenSSL::X509::Store.new
+    %i[add_file add_path].each { |add| store.define_singleton_method(add) { |path| added << path } }
+    OpenSSL::X509::Store.stub(:new, store) do
+      File.stub(:file?, true) { File.stub(:directory?, true) { O.new.settings } }
+    end
+
+    assert_equal [OpenSSL::X509::DEFAULT_CERT_FILE, OpenSSL::X509::DEFAULT_CERT_DIR], added
   ensure
     ENV["SSL_CERT_FILE"] = saved
   end
