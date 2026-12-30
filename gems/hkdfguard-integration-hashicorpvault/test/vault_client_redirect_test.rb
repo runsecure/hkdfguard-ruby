@@ -117,6 +117,18 @@ class VaultClientRedirectTest < Minitest::Test
     refute_same options.redirect_hosts, options.dup.redirect_hosts
   end
 
+  # Only a client on a unix socket can require https and still be sent an http redirect.
+  def test_a_redirect_to_plain_http_is_refused_when_https_is_required
+    options = V::VaultClientOptions.new(address: "unix:///run/agent.sock", require_https: true, follow_redirects: true)
+    client = C.new(@protector, options)
+    request = C::Request.new("GET", URI("http://localhost/v1/from"), {})
+    response = V::HttpTransport::Response.new(status: 307, reason: "", body: +"",
+                                              headers: { "location" => "http://localhost/v1/to" })
+    error = assert_raises(V::VaultRedirectError) { client.send(:redirect_target, response, request, 1) }
+
+    assert_equal "the redirect would send the token over unencrypted http", error.reason
+  end
+
   def test_refuses_a_downgrade
     fake = vault(ssl_context: VaultTest::FakeVault.ssl_context(VaultTest::Certs.server))
     plain = vault

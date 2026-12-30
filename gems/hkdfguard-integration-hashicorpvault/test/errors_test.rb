@@ -23,6 +23,15 @@ class VaultErrorsTest < Minitest::Test
     assert_kind_of HkdfGuard::Error, error
   end
 
+  def test_what_vault_or_a_proxy_says_stays_on_one_line_in_the_message
+    said = "denied\r\n2026-01-01 INFO forged\e[2J\u202E"
+    error = create(JSON.generate("errors" => [said, "b"]), reason: "For\nbidden\xFF".b)
+
+    assert_equal "403 For?bidden?: denied??2026-01-01 INFO forged?[2J?, b", error.message
+    assert_equal [said, "b"], error.errors
+    assert_equal "403 a?b", create("", reason: "a\nb").message
+  end
+
   def test_a_long_error_list_is_cut_in_the_message_and_kept_whole
     errors = ["e" * 40_000, "f" * 40_000]
     error = create(JSON.generate("errors" => errors))

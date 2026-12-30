@@ -145,7 +145,19 @@ class MacOsLoaderTest < Minitest::Test
     @system.probes = { USER_PATH => 0 }
     @system.statuses = USER_INSTALL.dup
 
-    assert_equal USER_PATH, load.path
+    assert_equal USER_PATH, L.new(@system, allow_user_install: true).load.path
+  end
+
+  def test_a_user_install_is_refused_unless_the_application_opted_in
+    @system.probes = { USER_PATH => 0 }
+    @system.statuses = USER_INSTALL.dup
+
+    refused("The HkdfGuard native library is installed only for this user, at '#{USER_PATH}', which is loaded only " \
+            "when the application opts in with HkdfGuard::Native::Interop.allow_mac_user_install before it first " \
+            "uses the library: another process of this user could replace that library as it is loaded, so it is " \
+            "for developer machines. Install it system-wide, at '#{L::SYSTEM_PATH}', for production.") { load }
+
+    assert_empty @system.opened
   end
 
   def test_a_change_after_loading_unloads
@@ -251,9 +263,12 @@ class MacOsLoaderTest < Minitest::Test
 
   def test_choose_path_prefers_the_system_install
     probes = { L::SYSTEM_PATH => 0, USER_PATH => 0 }
+    opted_in = L.new(@system, allow_user_install: true)
 
-    assert_equal [L::SYSTEM_PATH, true], loader.choose_path(probes.method(:fetch), HOME)
-    assert_equal [USER_PATH, false], loader.choose_path({ L::SYSTEM_PATH => 20, USER_PATH => 0 }.method(:fetch), HOME)
+    [loader, opted_in].each do |each|
+      assert_equal [L::SYSTEM_PATH, true], each.choose_path(probes.method(:fetch), HOME)
+    end
+    assert_equal [USER_PATH, false], opted_in.choose_path({ L::SYSTEM_PATH => 20, USER_PATH => 0 }.method(:fetch), HOME)
   end
 
   def test_choose_path_refuses_instead_of_falling_back
@@ -267,9 +282,10 @@ class MacOsLoaderTest < Minitest::Test
 
   def test_with_neither_install_it_names_where_to_install
     error = assert_raises(I::NativeLibraryNotFoundError) { loader.choose_path({ L::SYSTEM_PATH => 2, USER_PATH => 2 }.method(:fetch), HOME) }
-    assert_equal "The HkdfGuard native KMS library is not installed. Install it at '#{L::SYSTEM_PATH}' (system-wide) " \
-                 "or " \
-                 "'#{USER_PATH}' (this user); it is never loaded from anywhere else.", error.message
+    assert_equal "The HkdfGuard native KMS library is not installed. Install it at '#{L::SYSTEM_PATH}' " \
+                 "(system-wide), or - on a developer machine, with " \
+                 "HkdfGuard::Native::Interop.allow_mac_user_install - at '#{USER_PATH}' (this user); " \
+                 "it is never loaded from anywhere else.", error.message
     [nil, "", "relative/home"].each do |home|
       error = assert_raises(I::NativeLibraryNotFoundError) { loader.choose_path({ L::SYSTEM_PATH => 2 }.method(:fetch), home) }
       assert_equal "The HkdfGuard native KMS library is not installed. Install it at '#{L::SYSTEM_PATH}' " \

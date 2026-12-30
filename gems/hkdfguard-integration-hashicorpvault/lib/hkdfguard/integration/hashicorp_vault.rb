@@ -40,6 +40,7 @@ require_relative "hashicorp_vault/vault_response"
 require_relative "hashicorp_vault/vault_replication"
 require_relative "hashicorp_vault/vault_request_options"
 require_relative "hashicorp_vault/vault_client_options"
+require_relative "hashicorp_vault/vault_paths"
 require_relative "hashicorp_vault/vault_client"
 # The typed API, generated from Vault's OpenAPI document (see the gem's generator folder).
 Dir[File.join(__dir__, "hashicorp_vault", "generated", "**", "*.rb")].each { |file| require file }

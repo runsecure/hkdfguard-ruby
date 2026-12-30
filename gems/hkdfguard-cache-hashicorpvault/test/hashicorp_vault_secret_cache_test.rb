@@ -354,6 +354,22 @@ class HashiCorpVaultSecretCacheTest < Minitest::Test
     end
   end
 
+  # Reported missing, a collection would go on to answer with a later source's value.
+  def test_a_kv1_path_that_may_be_a_namespaces_own_api_is_refused_before_the_token_is_asked_for
+    fake = vault.json("GET", "/v1/admin/sys/x", { "data" => { "value" => "v" } })
+    v1 = { mount_path: "admin", kv_version: C::VaultKvVersion::V1 }
+
+    %w[sys/x team/Auth/token identity].each do |name|
+      assert_raises(ArgumentError, name) { cache(fake, options: options(**v1)).decrypt(name) }
+    end
+    assert_empty fake.received
+    assert_equal 0, @provider.asked
+    assert_equal "v", cache(fake, options: options(**v1, allow_reserved_mount_segments: true)).decrypt("sys/x")
+    fake.json("GET", "/v1/secret/data/sys/x", kv2("value" => "v2"))
+
+    assert_equal "v2", cache(fake).decrypt("sys/x")
+  end
+
   def test_defaults
     options = C::HashiCorpVaultSecretCacheOptions.new
 
@@ -379,6 +395,15 @@ class HashiCorpVaultSecretCacheTest < Minitest::Test
     assert_equal "A token provider is required.", refusal.call(provider: nil)
     assert_equal "A token protector is required.", refusal.call(protector: nil)
     assert_match(/must be https/, refusal.call(address: "http://vault.example.com"))
+    assert_match(/must be https: require_https is set/, refusal.call(require_https: true))
+    assert_match(/has the segment 'sys'/, refusal.call(mount_path: "sys"))
+    assert_match(/has the segment 'sys'/, refusal.call(mount_path: "admin/sys"))
+    assert_match(/has the segment 'sys'/, refusal.call(mount_path: "sys", allow_reserved_mount_segments: true))
+    assert C::HashiCorpVaultSecretCache.new(fake.address, @provider, @protector, @ring,
+                                            options(mount_path: "team/sys", allow_reserved_mount_segments: true))
+    assert_equal "require_https must be true or false, not a String.", refusal.call(require_https: "false")
+    assert_equal "allow_reserved_mount_segments must be true or false, not a NilClass.",
+                 refusal.call(allow_reserved_mount_segments: nil)
     assert_equal "The mount path 'a b' isn't a Vault path.", refusal.call(mount_path: "a b")
     assert_equal "RetryCount must be 3-10.", refusal.call(retry_count: 1)
     assert_equal "The default key 'a b' isn't a key: 1-256 printable ASCII characters other than space, '!' and '#'.",

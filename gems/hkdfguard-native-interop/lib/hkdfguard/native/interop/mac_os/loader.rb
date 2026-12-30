@@ -11,7 +11,11 @@ module HkdfGuard
         # 2. No DYLD_* variable that injects or substitutes code - DYLD_LIBRARY_PATH among them,
         #    whatever it holds - in the environment the process started with (which dyld read; from
         #    sysctl KERN_PROCARGS2, read when this gem is required) or the current one.
-        # 3. The path: the system-wide install if present, else this account's. Nothing is searched.
+        # 3. The path: the system-wide install if present, else - only when the application opted in
+        #    (Interop.allow_mac_user_install) - this account's. Nothing is searched. The per-user
+        #    install can't be defended against another process of the same user, which may write to its
+        #    folder: such a process could put an older signed release there, or swap the library between
+        #    these checks and dlopen. It is for developer machines.
         # 4. The file, and every folder above it, owned by root (or, for the per-user install, this
         #    user), writable by no one else - by permission bits or ACL entry - and no symbolic link.
         #    The exception: wheel or admin may write to the root-owned SHARED_SYSTEM_DIRECTORIES if
@@ -61,9 +65,11 @@ module HkdfGuard
 
           def self.user_path(home) = "#{home.sub(%r{/+\z}, '')}/#{USER_DIRECTORY_UNDER_HOME}/#{FILE_NAME}"
 
-          # system: the OS calls (MacOs::System, or a fake).
-          def initialize(system)
+          # system: the OS calls (MacOs::System, or a fake). allow_user_install: whether this account's
+          # install may be used when there is no system-wide one.
+          def initialize(system, allow_user_install: false)
             @system = system
+            @allow_user_install = allow_user_install
           end
 
           # Verifies and opens the library: a LoadedLibrary.
@@ -110,7 +116,7 @@ module HkdfGuard
                   "(macOS #{darwin_major - 9})."
           end
 
-          # [path, system_wide]: the system-wide install when present, else this account's.
+          # [path, system_wide]: the system-wide install when present, else this account's, if allowed.
           def choose_path(probe, home)
             return [SYSTEM_PATH, true] if present?(SYSTEM_PATH, probe, "system-wide")
 
@@ -121,12 +127,22 @@ module HkdfGuard
                     "it is never loaded from anywhere else."
             end
             user = self.class.user_path(home)
-            return [user, false] if present?(user, probe, "per-user")
+            if present?(user, probe, "per-user")
+              return [user, false] if @allow_user_install
+
+              raise SecurityCheckError,
+                    "The HkdfGuard native library is installed only for this user, at '#{user}', which is loaded " \
+                    "only when the application opts in with HkdfGuard::Native::Interop.allow_mac_user_install " \
+                    "before it first uses the library: another process of this user could replace that library as " \
+                    "it is loaded, so it is for developer machines. Install it system-wide, at '#{SYSTEM_PATH}', " \
+                    "for production."
+            end
 
             raise NativeLibraryNotFoundError,
-                  "The HkdfGuard native KMS library is not installed. Install it at '#{SYSTEM_PATH}' (system-wide) " \
-                  "or " \
-                  "'#{user}' (this user); it is never loaded from anywhere else."
+                  "The HkdfGuard native KMS library is not installed. Install it at '#{SYSTEM_PATH}' " \
+                  "(system-wide), or - on a developer machine, with " \
+                  "HkdfGuard::Native::Interop.allow_mac_user_install - at '#{user}' (this user); it is never loaded " \
+                  "from anywhere else."
           end
 
           # env: the current environment's lookup; initial: the startup environment, name to value.

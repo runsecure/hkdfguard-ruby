@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "aws-sdk-secretsmanager"
+require "ipaddr"
 require "stringio"
 require "hkdfguard/cache"
 
@@ -33,6 +34,10 @@ module HkdfGuard
     # of it (see SecretJsonBody), and gives the SDK's parser the body with both blanked; the buffer is
     # wiped. What can't be wiped is below that: Net::HTTP's and OpenSSL's own buffers. A client
     # configured with http_wire_trace, which would print every body, is refused.
+    #
+    # So is one that would send secrets in the clear or to an unverified server: ssl_verify_peer off, or
+    # a plain http endpoint (given, or from AWS_ENDPOINT_URL or shared config) that isn't on loopback, as
+    # a local emulator's is.
     class AwsSecretsManagerSecretCache < RemoteSecretCache
       # The longest name Secrets Manager accepts for a secret.
       MAX_SECRET_NAME_LENGTH = 512
@@ -49,13 +54,12 @@ module HkdfGuard
       # client_options: for the cache's Aws::SecretsManager::Client (region, credentials, retries,
       # timeouts...); none for the SDK's defaults, which take the region and credentials from the
       # environment, shared config or an instance role. logger, miss_lifetime, clock: as
-      # RemoteSecretCache's. Raises ArgumentError for a client that would print response bodies.
+      # RemoteSecretCache's. Raises ArgumentError for a client that would print response bodies, not
+      # verify the server's certificate, or use plain http off loopback.
       def initialize(key_ring, client_options = {}, logger: nil, miss_lifetime: DEFAULT_MISS_LIFETIME, clock: nil)
         super(key_ring, SecretNameMatching::EXACT, logger: logger, miss_lifetime: miss_lifetime, clock: clock)
         @client = CapturingClient.new(**client_options)
-        return unless @client.config.http_wire_trace
-
-        raise ArgumentError, "http_wire_trace would print every secret's value; turn it off for this client."
+        check(@client.config)
       end
 
       protected
@@ -78,6 +82,28 @@ module HkdfGuard
         # The SDK's errors carry AWS's own message, which quotes the secret's ARN ("... on resource:
         # prod/db"). Same class and code, so callers still tell one refusal from another.
         LoggedNames.raise_withheld(e, name)
+      end
+
+      private
+
+      def check(config)
+        if config.http_wire_trace
+          raise ArgumentError, "http_wire_trace would print every secret's value; turn it off for this client."
+        end
+        unless config.ssl_verify_peer
+          raise ArgumentError, "ssl_verify_peer is off, so anyone between this client and AWS could read every " \
+                               "secret; turn it on, and name a private CA with ssl_ca_bundle."
+        end
+        return if config.endpoint.scheme == "https" || loopback?(config.endpoint.hostname)
+
+        raise ArgumentError, "The Secrets Manager endpoint must be https; http is allowed only on a loopback " \
+                             "address (a local emulator), since every answer carries a secret."
+      end
+
+      def loopback?(host)
+        host.casecmp?("localhost") || IPAddr.new(host).loopback?
+      rescue IPAddr::Error
+        false
       end
 
       # Takes the secret out of a GetSecretValue response before the SDK parses it (see

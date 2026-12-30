@@ -5,15 +5,18 @@ module HkdfGuard
     module HashiCorpVault
       # Settings for one request, on top of the client's (vault-client-go's RequestOption): any set
       # replaces the client's, and MFA credentials, custom headers and callbacks add to them. Times are
-      # seconds. mount_path and query_parameters ([name, value] pairs) are for the generated methods.
+      # seconds. mount_path and query_parameters ([name, value] pairs) are for the generated methods, as is
+      # allow_reserved_mount_segments (default false): true for a secrets engine really mounted at a path
+      # with sys, auth or identity after its first segment ("team/sys"), or whose KV version 1 secrets'
+      # paths hold one. They are refused otherwise, since after a namespace they are its own API.
       VaultRequestOptions = Data.define(:token, :namespace, :mfa_credentials, :response_wrapping_ttl, :custom_headers,
                                         :request_callbacks, :response_callbacks, :mount_path, :query_parameters,
-                                        :replication_forwarding_mode) do
+                                        :replication_forwarding_mode, :allow_reserved_mount_segments) do
         # One keyword per member, each with its default.
         def initialize(
           token: nil, namespace: nil, mfa_credentials: nil, response_wrapping_ttl: nil, custom_headers: nil,
           request_callbacks: nil, response_callbacks: nil, mount_path: nil, query_parameters: nil,
-          replication_forwarding_mode: ReplicationForwardingMode::NONE
+          replication_forwarding_mode: ReplicationForwardingMode::NONE, allow_reserved_mount_segments: false
         )
           super
         end

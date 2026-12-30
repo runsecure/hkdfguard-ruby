@@ -39,9 +39,17 @@ module HkdfGuard
       # Integration::HashiCorpVault::VaultTlsOptions: which CAs Vault's certificate must chain to and
       # which client certificate to present; nil for OpenSSL's default trust and none.
       attr_accessor :tls
+      # Refuses an http address on loopback too, where any process on this machine could be what listens.
+      # Default false.
+      attr_accessor :require_https
+      # Allows sys, auth and identity in mount_path after its first segment, and in a KV version 1
+      # secret's path, for an engine that really is mounted there. They are refused otherwise, since after
+      # a namespace they are its own API. Default false.
+      attr_accessor :allow_reserved_mount_segments
 
-      def initialize(mount_path: "secret", kv_version: VaultKvVersion::V2, default_key: "value", namespace: nil,
-                     timeout: 30, retry_count: MIN_RETRY_COUNT, retry_delay: 0.2, tls: nil)
+      def initialize(mount_path: "secret", kv_version: VaultKvVersion::V2, default_key: "value", namespace: nil, # rubocop:disable Metrics/ParameterLists
+                     timeout: 30, retry_count: MIN_RETRY_COUNT, retry_delay: 0.2, tls: nil, require_https: false,
+                     allow_reserved_mount_segments: false)
         @mount_path = mount_path
         @kv_version = kv_version
         @default_key = default_key
@@ -50,6 +58,8 @@ module HkdfGuard
         @retry_count = retry_count
         @retry_delay = retry_delay
         @tls = tls
+        @require_https = require_https
+        @allow_reserved_mount_segments = allow_reserved_mount_segments
       end
     end
 
@@ -65,6 +75,8 @@ module HkdfGuard
     # JSON text; a null, object or array isn't cached. Paths and keys are matched exactly, as Vault
     # matches them. A path that isn't one - segments of ASCII letters, digits, '-', '_' and '.', no
     # segment "." or "..", at most MAX_SECRET_NAME_LENGTH characters - is reported missing without a call.
+    # A KV version 1 path with the segment sys, auth or identity raises ArgumentError without one, unless
+    # allow_reserved_mount_segments is set.
     #
     # A secret that doesn't exist (404 with an empty error list), whose latest version is deleted or
     # destroyed, or that has no such key, is reported missing. Any other answer (403, a 404 naming an
@@ -111,8 +123,8 @@ module HkdfGuard
         raise ArgumentError, "A token protector is required." if token_protector.nil?
 
         options ||= HashiCorpVaultSecretCacheOptions.new
-        api_base = Vault::VaultHttp.api_base(address)
         check(options)
+        api_base = Vault::VaultHttp.api_base(address, require_https: options.require_https)
         @token_provider = token_provider
         @token_protector = token_protector
         @timeout = options.timeout
@@ -121,6 +133,8 @@ module HkdfGuard
         @headers = Vault::VaultHttp.request_headers(options.namespace).freeze
         @default_key = options.default_key.dup.freeze
         v2 = options.kv_version == VaultKvVersion::V2
+        # A version 2 path comes after {mount}/data/, never straight after what may be a namespace.
+        @allow_reserved_path = v2 || options.allow_reserved_mount_segments
         @read_prefix = (v2 ? "#{options.mount_path}/data/" : "#{options.mount_path}/").freeze
         @data_path = (v2 ? %w[data data] : %w[data]).freeze
         @envelope_path = (v2 ? %w[data metadata] : %w[data]).freeze
@@ -138,7 +152,10 @@ module HkdfGuard
       # Asks for the token once per fetch - a provider's failure is its own to retry - then reads the
       # secret, retrying transient failures. A failed attempt has handed nothing to sink: the body is
       # read whole before anything is parsed out of it, and a parse failure isn't transient.
+      # A path that may reach a namespace's own API is a failure, not a missing secret: a collection told
+      # it is missing would answer with a later source's value. Refused before the token is asked for.
       def fetch(name, sink)
+        Vault::VaultHttp.check_secret_path_after_mount(name, @allow_reserved_path)
         protected_token = @token_provider.token
         Vault::VaultHttp.with_retries(@retry_count, @retry_delay) { read(name, protected_token, sink) }
       end
@@ -146,8 +163,15 @@ module HkdfGuard
       private
 
       def check(options)
+        %i[require_https allow_reserved_mount_segments].each do |switch|
+          value = options.public_send(switch)
+          next if [true, false].include?(value)
+
+          raise ArgumentError, "#{switch} must be true or false, not a #{value.class}."
+        end
         Vault::VaultHttp.check_settings(options.mount_path, options.namespace, options.timeout, options.retry_count,
-                                        options.retry_delay)
+                                        options.retry_delay,
+                                        allow_reserved_mount_segments: options.allow_reserved_mount_segments)
         unless self.class.valid_key?(options.default_key)
           raise ArgumentError, "The default key '#{options.default_key}' isn't a key: 1-#{MAX_KEY_LENGTH} printable " \
                                "ASCII characters other than space, '!' and '#'."

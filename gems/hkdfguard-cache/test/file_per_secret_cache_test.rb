@@ -127,6 +127,37 @@ class FilePerSecretCacheTest < Minitest::Test
     assert_equal "fixed", c.decrypt("copy")
   end
 
+  # The times the folder is listed while the block runs.
+  def listings(&)
+    count = 0
+    real = Dir.method(:children)
+    Dir.stub(:children, ->(*args) { (count += 1) && real.call(*args) }, &)
+    count
+  end
+
+  def test_a_settled_folder_is_listed_once_until_it_changes
+    secret("present", "here", as: "Present")
+    c = cache
+    later = Time.now + 60
+    Time.stub(:now, later) do
+      assert_equal(1, listings { 5.times { |i| assert_nil c.decrypt("missing-#{i}") } })
+      assert_equal(0, listings { assert_equal "here", c.decrypt("present") })
+    end
+    secret("missing-1", "added")
+
+    Time.stub(:now, later) { assert_equal(1, listings { 2.times { assert_equal "added", c.decrypt("missing-1") } }) }
+    File.delete(File.join(c.folder_path, "Present"))
+
+    Time.stub(:now, later) { assert_equal(1, listings { assert_nil c.decrypt("missing-3") }) }
+  end
+
+  def test_a_folder_that_just_changed_is_listed_every_time
+    secret("present", "here")
+    c = cache
+
+    assert_equal(3, listings { 3.times { assert_nil c.decrypt("missing") } })
+  end
+
   def test_files_whose_names_differ_only_in_case_are_refused
     secret("db-password", "one")
     skip "This folder's filesystem ignores case." if File.exist?(File.join(@dir, "DB-Password"))

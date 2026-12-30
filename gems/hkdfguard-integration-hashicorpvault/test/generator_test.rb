@@ -92,6 +92,25 @@ class GeneratorTest < Minitest::Test
     assert_includes secrets, "# request: The request body, a Schema::AWriteRequest."
   end
 
+  # A secrets engine's mount path comes straight after /v1/, where Vault's own APIs are too.
+  def test_a_mount_path_straight_under_v1_is_guarded
+    parameter = lambda { |name|
+      %({"name": "#{name}", "in": "path", "required": true, "schema": {"type": "string", "default": "m"}})
+    }
+    paths = %w[/{m_mount_path}/{path} /{m_mount_path}/data/{path}
+               /auth/{m_mount_path}/{path}].each_with_index.map do |path, i|
+      %("#{path}": {"parameters": [#{parameter.call('m_mount_path')}, #{parameter.call('path')}],
+                   "get": {"operationId": "read-#{i.zero? ? 'a' : %w[a b c][i]}", "tags": ["secrets"]}})
+    end
+    code = generate(paths.join(","), "")["secrets_api.rb"]
+    guarded = 'VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "m"), "options.mount_path")'
+    unguarded = guarded.sub("secrets_mount_path_or", "mount_path_or")
+
+    assert_includes code, %("/v1/" + #{guarded} + "/" + VaultClient.escape_secret_path(path, options, "path")\n)
+    assert_includes code, %("/v1/" + #{guarded} + "/data/" + VaultClient.escape_path_segment(path, "path")\n)
+    assert_includes code, %("/v1/auth/" + #{unguarded} + "/" + VaultClient.escape_path_segment(path, "path")\n)
+  end
+
   def test_a_class_of_its_own_for_an_unknown_tag
     custom = full["custom_api.rb"]
 

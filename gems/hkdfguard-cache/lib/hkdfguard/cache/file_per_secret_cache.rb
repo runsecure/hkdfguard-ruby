@@ -42,6 +42,11 @@ module HkdfGuard
       MAX_FILE_LENGTH = 64 * 1024
       NAME_CHARACTERS = /\A[A-Za-z0-9_.-]+\z/
       DEVICE_NAMES = %w[CON PRN AUX NUL].freeze
+      # How long, in seconds, a folder must have gone unchanged before a listing of it is kept: longer
+      # than any filesystem's timestamps are coarse (FAT's are 2 seconds), so a change made just after
+      # the listing always shows as a new time.
+      SETTLED = 3
+      private_constant :SETTLED
 
       # The full path of the folder the files are read from.
       attr_reader :folder_path
@@ -83,6 +88,9 @@ module HkdfGuard
         # Each loaded secret's value as its file held it. By name in lower case, as the
         # binding ignores ASCII case: one entry for a file, however its name is spelled.
         @values = {}
+        # The folder's file names by their lower case, and what the folder's status was when listed: see
+        # #listing.
+        @listing = nil
         @lock = Mutex.new
       end
 
@@ -121,8 +129,7 @@ module HkdfGuard
       # when there is none, or no folder. Only names are listed here; whether the file is trusted is
       # for the read to decide.
       def file_for(name)
-        folded = name.downcase(:ascii).b
-        entries = Dir.each_child(@folder_path).select { |entry| entry.b.downcase(:ascii) == folded }
+        entries = listing.fetch(name.downcase(:ascii).b, [])
         return entries.first if entries.length <= 1
 
         raise InvalidDataError, "The secrets folder holds more than one file with this name in different cases. A " \
@@ -131,6 +138,27 @@ module HkdfGuard
       rescue Errno::ENOENT
         nil
       end
+
+      # The folder's names, grouped by their lower case. A name has to be looked for among all of them,
+      # to match ignoring case and to notice two that differ only in case, so the listing is kept rather
+      # than made again for every name that isn't there: until the folder's status changes, as it does
+      # when a file is added, removed or renamed. A listing made while the folder was still changing
+      # isn't kept, since a later change could leave the same time.
+      def listing
+        status = folder_status
+        kept_status, kept = @lock.synchronize { @listing }
+        return kept if kept && kept_status == status
+
+        names = Dir.children(@folder_path).group_by { |entry| entry.b.downcase(:ascii) }
+        now = Time.now
+        if folder_status == status && status.last(2).all? { |time| time < now - SETTLED }
+          @lock.synchronize { @listing = [status, names] }
+        end
+        names
+      end
+
+      # What identifies the folder and when it last changed. Its change time can't be set back by hand.
+      def folder_status = File.stat(@folder_path).then { |stat| [stat.dev, stat.ino, stat.mtime, stat.ctime] }
 
       # The secret's formatted value from its trusted file, stripped; nil when the file or folder
       # doesn't exist, or the file is empty.

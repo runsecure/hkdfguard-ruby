@@ -241,7 +241,9 @@ class GoogleSecretManagerSecretCacheTest < Minitest::Test
   end
 
   def test_constructor_refusals_and_defaults
-    ["", "a/b", "../x", "p?q", nil, "caf\u00e9"].each do |project|
+    ["", "a/b", "../x", "p?q", nil, "caf\u00e9", ".", "..", "......", "a..b..c", "my.project", "-project",
+     "project-", "1project", "My-Project", "short", "p" * 31, "1" * 21, "..:my-project", "example.com:..",
+     "example:my-project", "my-project\n"].each do |project|
       error = assert_raises(ArgumentError, project.inspect) { Cache.new(project, @credential, @ring) }
 
       assert_equal "'#{project}' isn't a Google Cloud project ID or number.", error.message
@@ -249,7 +251,7 @@ class GoogleSecretManagerSecretCacheTest < Minitest::Test
     assert_raises(ArgumentError) { Cache.new(PROJECT, Object.new, @ring) }
     assert_raises(ArgumentError) { Cache.new(PROJECT, @credential, @ring, endpoint: "http://secretmanager.googleapis.com") }
     assert_raises(ArgumentError) { Cache.new(PROJECT, @credential, nil) }
-    %w[123456789 example.com:my-project].each do |project|
+    ["123456789", "example.com:my-project", "abcdef", "p#{'-9' * 14}0"].each do |project|
       assert_equal project, Cache.new(project, @credential, @ring).project_id
     end
   end

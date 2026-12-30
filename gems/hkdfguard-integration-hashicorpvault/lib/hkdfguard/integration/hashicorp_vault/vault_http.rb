@@ -21,7 +21,10 @@ module HkdfGuard
 
         SEGMENT = /\A[A-Za-z0-9\-_.]+\z/
         LOOPBACK_NAMES = %w[localhost loopback].freeze
-        private_constant :SEGMENT, :LOOPBACK_NAMES
+        # What Vault serves itself directly under /v1/, and under each namespace's path: never where a
+        # secrets engine is mounted.
+        RESERVED_SEGMENTS = %w[sys auth identity].freeze
+        private_constant :SEGMENT, :LOOPBACK_NAMES, :RESERVED_SEGMENTS
 
         module_function
 
@@ -44,12 +47,14 @@ module HkdfGuard
         # /v1/ under Vault's address (a String or URI) - the base every API path goes after - as a URI,
         # refusing an address that would send tokens in the clear or that carries credentials, a query
         # or a fragment. A path in the address is kept as a prefix (Vault behind a reverse proxy).
-        # Raises ArgumentError for any of those.
-        def api_base(address)
+        # require_https: refuses http on a loopback address too. Raises ArgumentError for any of those.
+        def api_base(address, require_https: false)
           uri = parse(address)
           unless absolute?(uri)
             raise ArgumentError, "Vault's address #{redacted(uri)} isn't absolute, e.g. https://vault.example.com:8200."
           end
+
+          check_https_required(uri, require_https)
           unless uri.scheme == "https" || (uri.scheme == "http" && loopback?(uri))
             raise ArgumentError, "Vault's address #{redacted(uri)} must be https; http is allowed only on a loopback " \
                                  "address (a local Vault Agent or dev server), since every request carries a token."
@@ -61,6 +66,14 @@ module HkdfGuard
           base = uri.dup
           base.path = "#{uri.path.sub(%r{/+\z}, '')}/v1/"
           base
+        end
+
+        # Raises ArgumentError when require_https is set and uri isn't https.
+        def check_https_required(uri, require_https)
+          return if !require_https || uri.scheme == "https"
+
+          raise ArgumentError, "Vault's address #{redacted(uri)} must be https: require_https is set, which refuses " \
+                               "http on a loopback address too."
         end
 
         # address as an error message may quote it: scheme, host, port and path only. Credentials, a
@@ -116,11 +129,46 @@ module HkdfGuard
           false
         end
 
-        # Checks the settings the secret cache uses: where the engine is mounted, the namespace (nil for
-        # none), each attempt's timeout (seconds), and how often and how soon (seconds) to retry. Raises
-        # ArgumentError.
-        def check_settings(mount_path, namespace, timeout, retry_count, retry_delay)
+        # Refuses a secrets engine's mount path that holds sys, auth or identity as one of its segments
+        # (ignoring ASCII case). Those are Vault's own APIs, at the top level and under every namespace:
+        # Vault Enterprise and HCP Vault take a namespace as a path prefix, so a KV read with the mount path
+        # "admin/sys" calls namespace admin's sys API. allow_reserved_segments: true allows them after the
+        # first segment, for an engine really mounted at such a path ("team/sys"); the first is refused
+        # regardless. Raises ArgumentError.
+        def check_secrets_mount_path(mount_path, allow_reserved_segments)
+          segments(mount_path).each_with_index do |segment, index|
+            next unless reserved?(segment) && (index.zero? || allow_reserved_segments != true)
+
+            nested = " under a namespace" unless index.zero?
+            unless_mounted = "; set allow_reserved_mount_segments if one really is" unless index.zero?
+            raise ArgumentError, "The mount path #{quoted(mount_path)} has the segment '#{segment}', which is " \
+                                 "Vault's own API#{nested} and never where a secrets engine is mounted" \
+                                 "#{unless_mounted}."
+          end
+        end
+
+        # Refuses a secret's path that goes straight after a mount path, as a KV version 1 path does, and
+        # holds sys, auth or identity as a segment, unless allow_reserved_segments is true. When the mount
+        # path and what comes before the segment are really namespaces, it reaches that namespace's own API,
+        # whatever check_secrets_mount_path made of the mount path; Vault decodes an escaped '/' first, so
+        # escaping the path doesn't help. Raises ArgumentError.
+        def check_secret_path_after_mount(path, allow_reserved_segments)
+          return if allow_reserved_segments == true || segments(path).none? { |segment| reserved?(segment) }
+
+          # The path names a secret, so isn't quoted.
+          raise ArgumentError, "The secret's path has a segment that is Vault's own API (sys, auth or identity), " \
+                               "which it calls if what comes before it is a namespace; set " \
+                               "allow_reserved_mount_segments if the mount path really is a secrets engine's."
+        end
+
+        # Checks the settings the secret cache uses: where the engine is mounted (check_secrets_mount_path
+        # too), the namespace (nil for none), each attempt's timeout (seconds), and how often and how soon
+        # (seconds) to retry. Raises ArgumentError.
+        def check_settings(mount_path, namespace, timeout, retry_count, retry_delay,
+                           allow_reserved_mount_segments: false)
           raise ArgumentError, "The mount path '#{mount_path}' isn't a Vault path." unless valid_path?(mount_path)
+
+          check_secrets_mount_path(mount_path, allow_reserved_mount_segments)
           if !namespace.nil? && !valid_path?(namespace)
             raise ArgumentError, "The namespace '#{namespace}' isn't a Vault path."
           end
@@ -262,6 +310,15 @@ module HkdfGuard
           nil
         end
         private_class_method :ip_address
+
+        def segments(path) = path.b.split("/").reject(&:empty?)
+        private_class_method :segments
+
+        def reserved?(segment) = RESERVED_SEGMENTS.include?(segment.downcase(:ascii))
+        private_class_method :reserved?
+
+        def quoted(text) = "'#{Diagnostics::LogText.single_line(text)[0, 256]}'"
+        private_class_method :quoted
 
         def resolve(host) = Addrinfo.getaddrinfo(host, nil, nil, :STREAM).map(&:ip_address)
         private_class_method :resolve

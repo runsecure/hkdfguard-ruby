@@ -51,16 +51,25 @@ module HkdfGuard
 
     # Gets tokens from the Azure CLI the user signed in to (az login), with
     # "az account get-access-token --scope ...": for development and tests. Each scope's token is
-    # cached until five minutes before it expires.
+    # cached until five minutes before it expires. The CLI is named by its absolute path and never looked
+    # up in PATH: whoever can add a folder there, or write to one listed before the CLI's, could have
+    # this process run a program of theirs. (The CLI is a script, and finds its own tools through PATH.)
     class AzureCliCredential
       DEFAULT_TIMEOUT = 30
+      # The most characters of the CLI's error output an error quotes.
+      MAX_SHOWN = 1024
       TENANT = /\A[A-Za-z0-9.-]{1,256}\z/
-      private_constant :TENANT
+      private_constant :TENANT, :MAX_SHOWN
 
-      # tenant_id: the tenant to get tokens from; the CLI's default unless given. timeout: seconds the
-      # CLI may take. command: the CLI to run, as the start of its argument list ("az", or "az.cmd" on
-      # Windows, unless given). clock: as AzureTokenCache's.
-      def initialize(tenant_id: nil, timeout: DEFAULT_TIMEOUT, command: nil, clock: nil)
+      # command: the CLI's absolute path ("/usr/bin/az", or "C:/.../wbin/az.cmd" on Windows), or the
+      # start of its argument list, beginning with one. tenant_id: the tenant to get tokens from; the
+      # CLI's default unless given. timeout: seconds the CLI may take. clock: as AzureTokenCache's.
+      def initialize(command:, tenant_id: nil, timeout: DEFAULT_TIMEOUT, clock: nil)
+        command = Array(command)
+        unless command.any? && command.all?(String) && File.absolute_path?(command.first)
+          raise ArgumentError, "The Azure CLI must be given by its absolute path, such as /usr/bin/az: it is never " \
+                               "looked up in PATH."
+        end
         raise ArgumentError, "'#{tenant_id}' isn't a tenant ID." unless tenant_id.nil? || TENANT.match?(tenant_id.to_s)
         unless timeout.is_a?(Numeric) && timeout.positive?
           raise ArgumentError,
@@ -69,7 +78,7 @@ module HkdfGuard
 
         @tenant_id = tenant_id
         @timeout = timeout
-        @command = Array(command || (Gem.win_platform? ? "az.cmd" : "az"))
+        @command = command.map { |argument| argument.dup.freeze }.freeze
         @tokens = AzureTokenCache.new(clock)
       end
 
@@ -86,7 +95,10 @@ module HkdfGuard
         arguments = ["account", "get-access-token", "--output", "json", "--scope", scope]
         arguments += ["--tenant", @tenant_id] if @tenant_id
         output, errors, status = run(@command + arguments)
-        raise AzureCredentialError, "az account get-access-token failed: #{errors.to_s.strip}" unless status.success?
+        unless status.success?
+          shown = Diagnostics::LogText.single_line(errors.b.strip)[0, MAX_SHOWN]
+          raise AzureCredentialError, "az account get-access-token failed: #{shown}"
+        end
 
         parse(output)
       end
@@ -132,10 +144,12 @@ module HkdfGuard
     class ManagedIdentityCredential
       IMDS_ENDPOINT = "http://169.254.169.254/metadata/identity/oauth2/token"
       DEFAULT_TIMEOUT = 10
+      # The most bytes of an answer read; a token's is a few kilobytes.
+      MAX_BODY_BYTES = 64 * 1024
 
       # client_id: of a user-assigned identity; the system-assigned identity unless given. env: where
       # to find IDENTITY_ENDPOINT and IDENTITY_HEADER (ENV unless given), read once, here: only those two
-      # are kept. imds_endpoint: IMDS's token address. timeout: seconds each step of a request may take.
+      # are kept. imds_endpoint: IMDS's token address. timeout: seconds a request may take, start to end.
       # clock: as AzureTokenCache's.
       def initialize(client_id: nil, env: ENV, imds_endpoint: IMDS_ENDPOINT, timeout: DEFAULT_TIMEOUT, clock: nil)
         @client_id = client_id
@@ -173,18 +187,54 @@ module HkdfGuard
         [@imds_endpoint, "2018-02-01", { "Metadata" => "true" }]
       end
 
+      # The body of the endpoint's 200, with the head, the body and the whole exchange limited: any
+      # process on the host may be what answers there. What it says is quoted on one line.
       def get(uri, headers)
-        http = Net::HTTP.new(uri.hostname, uri.port, nil)
+        http = LimitedHttp.new(uri.hostname, uri.port, nil)
         http.use_ssl = uri.scheme == "https"
         http.open_timeout = http.read_timeout = http.write_timeout = @timeout
         http.max_retries = 0
-        response = http.request(Net::HTTP::Get.new(uri, headers))
-        return response.body if response.code == "200"
+        # A body cut short of its Content-Length is a failure, not an answer.
+        http.ignore_eof = false
+        response, body = exchange(http, Net::HTTP::Get.new(uri, headers))
+        return body if response.code == "200"
 
-        raise AzureCredentialError, "The managed identity endpoint refused a token: #{response.code} " \
-                                    "#{response.message} #{response.body.to_s[0, 512]}".strip
-      rescue SocketError, SystemCallError, IOError, Timeout::Error, OpenSSL::SSL::SSLError, Net::ProtocolError => e
-        raise AzureCredentialError, "No managed identity endpoint answered (#{e.message})."
+        refusal = Diagnostics::LogText.single_line("#{response.code} #{response.message} ".b << body.byteslice(0, 512))
+        raise AzureCredentialError, "The managed identity endpoint refused a token: #{refusal}".strip
+      rescue SocketError, SystemCallError, IOError, Timeout::Error, OpenSSL::SSL::SSLError, Net::ProtocolError,
+             Net::HTTPBadResponse, Net::HTTPHeaderSyntaxError => e
+        raise AzureCredentialError,
+              "No managed identity endpoint answered (#{Diagnostics::LogText.single_line(e.message)})."
+      end
+
+      # [response, body], within the timeout; an answer finished after it is discarded.
+      def exchange(http, request)
+        clock = -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }
+        watchdog = LimitedHttp::Watchdog.new(http, clock.call + @timeout, clock)
+        body = String.new(encoding: Encoding::BINARY)
+        begin
+          response = http.start do
+            http.head_budget = LimitedHttp::MAX_HEAD_BYTES
+            http.request(request) do |answer|
+              http.head_budget = nil
+              answer.read_body { |chunk| append(body, chunk) }
+            end
+          end
+        rescue IOError, SystemCallError, OpenSSL::SSL::SSLError, Timeout::Error
+          raise unless watchdog.fired?
+        ensure
+          watchdog.stop
+        end
+        raise Timeout::Error, "it took more than #{@timeout} seconds" if watchdog.fired?
+
+        [response, body]
+      end
+
+      def append(body, chunk)
+        body << chunk.b
+        return if body.bytesize <= MAX_BODY_BYTES
+
+        raise AzureCredentialError, "The managed identity endpoint's answer is longer than #{MAX_BODY_BYTES} bytes."
       end
 
       # expires_on is Unix seconds, as a string from both endpoints.

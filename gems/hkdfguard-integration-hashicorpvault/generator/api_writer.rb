@@ -143,7 +143,9 @@ module HkdfGuard
 
           def placeholder(operation, parameters, name)
             if parameters.mount&.name == name
-              mount = "VaultClient.mount_path_or(options, #{RubyNames.literal(parameters.mount_default)})"
+              # Straight under /v1/ a secrets engine's; under /v1/auth/ an auth method's, which reaches nothing else.
+              method = operation.path.start_with?("/{#{name}}") ? "secrets_mount_path_or" : "mount_path_or"
+              mount = "VaultClient.#{method}(options, #{RubyNames.literal(parameters.mount_default)})"
               return "VaultClient.escape_path_segment(#{mount}, \"options.mount_path\")"
             end
 
@@ -154,6 +156,10 @@ module HkdfGuard
             end
 
             variable = parameters.names[parameter]
+            if name == "path" && operation.path.start_with?("/{#{parameters.mount&.name}}/{path}")
+              return "VaultClient.escape_secret_path(#{variable}, options, #{variable.dump})"
+            end
+
             escape = name == "path" ? "escape_path_segment" : "escape_name_segment"
             "VaultClient.#{escape}(#{variable}, #{variable.dump})"
           end

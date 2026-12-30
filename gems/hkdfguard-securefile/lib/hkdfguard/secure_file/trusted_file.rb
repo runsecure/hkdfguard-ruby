@@ -17,6 +17,13 @@ module HkdfGuard
     # ownership is refused, since the owners and modes shown there are someone else's to choose. Windows
     # refuses anything but a local fixed drive.
     #
+    # Choose the path yourself - in configuration only an administrator can change - and never take it
+    # from a user: the checks say whether the file at a path is trusted, not whether the path is the
+    # right one. On Linux they can't tell a disk or disk image a desktop user has mounted (udisks, under
+    # /run/media/<user> or /media/<user>) from the system's own: root made the mount, and the filesystem
+    # shows the owners written on it, which whoever prepared the disk chose. So its files can show as
+    # root's.
+    #
     # On Linux and macOS a read takes no lock, so no other reader of the file can stop it being read.
     # Nor does it wait for a writer: replace a trusted file by renaming a complete new one over it, as
     # a file rewritten in place can be read half-written. On Windows any account that may read the file

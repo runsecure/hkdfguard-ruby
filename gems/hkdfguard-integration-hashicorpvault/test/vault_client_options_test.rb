@@ -39,7 +39,8 @@ class VaultClientOptionsTest < Minitest::Test
             "VAULT_CLIENT_CERT" => "/c.pem", "VAULT_CLIENT_KEY" => "/k.pem",
             "VAULT_TLS_SERVER_NAME" => "vault.internal", "VAULT_RETRY_WAIT_MIN" => "500ms",
             "VAULT_RETRY_WAIT_MAX" => "2s", "VAULT_MAX_RETRIES" => "-1" }
-    options = O.from_environment(protector, env: env, allow_insecure_from_environment: true)
+    options = O.from_environment(protector, env: env, allow_insecure_from_environment: true,
+                                            allow_ca_from_environment: true)
 
     assert_equal "unix:///run/agent.sock", options.address.to_s
     assert_equal 90, options.request_timeout
@@ -63,6 +64,52 @@ class VaultClientOptionsTest < Minitest::Test
     assert_match(/VAULT_SKIP_VERIFY.*allow_insecure_from_environment/, refusal(env))
     assert O.from_environment(env: env, allow_insecure_from_environment: true).tls.insecure_skip_verify
     refute from({ "VAULT_SKIP_VERIFY" => "false" }).tls.insecure_skip_verify
+  end
+
+  def test_certificate_authorities_come_from_the_environment_only_when_the_caller_allows_it
+    %w[VAULT_CACERT VAULT_CACERT_BYTES VAULT_CAPATH].each do |name|
+      env = { name => "secret-value" }
+
+      [false, nil, "false"].each do |allow|
+        message = assert_raises(HkdfGuard::FormatError) { O.from_environment(env: env, allow_ca_from_environment: allow) }
+                  .message
+
+        assert_match(/\A#{name} would replace the certificate authorities.*allow_ca_from_environment/, message)
+        refute_includes message, "secret-value"
+      end
+      assert_equal [name], O.from_environment(env: env, allow_ca_from_environment: true).tls.environment_ca_variables
+    end
+    refute from({ "VAULT_CACERT" => "" }).tls.allow_ca_from_environment
+    assert O.from_environment(env: {}, allow_ca_from_environment: true).tls.allow_ca_from_environment
+  end
+
+  def test_certificate_authorities_from_the_environment_are_logged
+    protector, = VaultTest.protector
+    logger = HkdfGuardTest::RecordingLogger.new
+    options = O.from_environment(env: { "VAULT_CACERT_BYTES" => VaultTest::Certs.ca.pem },
+                                 allow_ca_from_environment: true)
+    V::VaultClient.new(protector, options, logger: logger)
+
+    assert_equal [4], logger.event_ids
+    assert_equal "The certificate authorities Vault's TLS certificate may chain to come from the environment " \
+                 "(VAULT_CACERT_BYTES): whoever can set it chooses which server is trusted as Vault.",
+                 logger.entries.last.message.to_s
+  end
+
+  def test_requiring_https_refuses_http_on_loopback_too
+    protector, = VaultTest.protector
+    make = ->(**settings) { V::VaultClient.new(protector, O.new(**settings)) }
+    refusal = ->(**settings) { assert_raises(ArgumentError) { make.call(**settings) }.message }
+
+    assert make.call(address: "http://127.0.0.1:8200")
+    assert_equal "Vault's address 'http://127.0.0.1:8200' must be https: require_https is set, which refuses http on " \
+                 "a loopback address too.", refusal.call(address: "http://127.0.0.1:8200", require_https: true)
+    assert make.call(address: "https://127.0.0.1:8200", require_https: true)
+    assert make.call(address: "unix:///run/agent.sock", require_https: true)
+    assert_equal "allow_unencrypted_http and require_https can't both be set.",
+                 refusal.call(allow_unencrypted_http: true, require_https: true)
+    assert_equal "require_https must be true or false, not a String.", refusal.call(require_https: "true")
+    refute O.new.require_https
   end
 
   def test_empty_and_unset_are_alike

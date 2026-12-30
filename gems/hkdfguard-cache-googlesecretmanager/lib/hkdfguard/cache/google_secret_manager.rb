@@ -43,7 +43,9 @@ module HkdfGuard
       DEFAULT_ENDPOINT = "https://secretmanager.googleapis.com"
       SCOPE = "https://www.googleapis.com/auth/cloud-platform"
       VALID_NAME = /\A[A-Za-z0-9_-]{1,#{MAX_SECRET_NAME_LENGTH}}\z/
-      PROJECT = /\A[A-Za-z0-9.:-]+\z/
+      # Google's rules: a project number; or a project ID, 6-30 lower-case letters, digits and hyphens,
+      # starting with a letter and not ending with a hyphen, after "domain:" for an older domain-scoped one.
+      PROJECT = /\A(?:[0-9]{1,20}|(?:[a-z0-9-]+(?:\.[a-z0-9-]+)+:)?[a-z][a-z0-9-]{4,28}[a-z0-9])\z/
       VERSION_NAME = %r{\Aprojects/[^/]+/secrets/([^/]+)/versions/[^/]+\z}
       private_constant :VALID_NAME, :PROJECT, :VERSION_NAME
 
@@ -57,7 +59,7 @@ module HkdfGuard
       # every fetched secret is encrypted under; owned by the caller. endpoint: Secret Manager's
       # address (a regional endpoint, say). timeout, cert_store, retries, retry_delay: for the
       # HttpsReader. logger, miss_lifetime, clock: as RemoteSecretCache's. Raises ArgumentError for a
-      # project ID that could change the request path, an endpoint that isn't https, or a credential
+      # project ID or number Google wouldn't issue, an endpoint that isn't https, or a credential
       # with neither token nor apply.
       def initialize(project_id, credential, key_ring, endpoint: DEFAULT_ENDPOINT, # rubocop:disable Metrics/ParameterLists
                      timeout: HttpsReader::DEFAULT_TIMEOUT, cert_store: nil, retries: HttpsReader::DEFAULT_RETRIES,

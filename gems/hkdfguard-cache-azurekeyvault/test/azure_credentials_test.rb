@@ -3,6 +3,7 @@
 require "test_helper"
 require "rbconfig"
 require "tmpdir"
+require_relative "../../../test/support/slow_peers"
 
 class AzureCredentialsTest < Minitest::Test
   C = HkdfGuard::Cache
@@ -96,13 +97,67 @@ class AzureCredentialsTest < Minitest::Test
      "https://vault.azure.net/.default --tenant x"].each do |scope|
       assert_raises(ArgumentError, scope.inspect) { credential.token(scope) }
     end
-    assert_raises(ArgumentError) { C::AzureCliCredential.new(tenant_id: "--debug x") }
-    assert_raises(ArgumentError) { C::AzureCliCredential.new(timeout: 0) }
-    [[false, "az"], [true, "az.cmd"]].each do |windows, command|
-      Gem.stub(:win_platform?, windows) do
-        assert_equal [command], C::AzureCliCredential.new.instance_variable_get(:@command)
-      end
+    cli = File.join(@dir, "az")
+    assert_raises(ArgumentError) { C::AzureCliCredential.new(command: cli, tenant_id: "--debug x") }
+    assert_raises(ArgumentError) { C::AzureCliCredential.new(command: cli, timeout: 0) }
+  end
+
+  def test_the_cli_is_never_looked_up_in_path
+    ["az", "./az", "bin/az", ["az", "/usr/bin/az"], [], nil, "", :az].each do |command|
+      error = assert_raises(ArgumentError, command.inspect) { C::AzureCliCredential.new(command: command) }
+      assert_equal "The Azure CLI must be given by its absolute path, such as /usr/bin/az: it is never looked up in " \
+                   "PATH.", error.message
     end
+    assert_raises(ArgumentError) { C::AzureCliCredential.new }
+  end
+
+  def test_what_the_cli_or_the_endpoint_says_stays_on_one_line_and_short
+    error = assert_raises(C::AzureCredentialError) do
+      cli("$stderr.print(\"no\\n2026 INFO forged\\e[2J\" + 'x' * 5000); exit 1").token(SCOPE)
+    end
+    shown = error.message.delete_prefix("az account get-access-token failed: ")
+
+    assert_operator shown, :start_with?, "no?2026 INFO forged?[2J"
+    assert_equal 1024, shown.length
+
+    fake = server.on("GET", "/t") { [400, {}, "no\r\n2026 INFO forged\e[2J\xFF#{'x' * 5000}"] }
+    error = assert_raises(C::AzureCredentialError) { managed("#{fake.address}/t").token(SCOPE) }
+
+    assert_operator error.message, :start_with?, "The managed identity endpoint refused a token: 400 Bad Request " \
+                                                 "no??2026 INFO forged?[2J?xxx"
+    assert_operator error.message.length, :<, 600
+  end
+
+  def managed(endpoint, **) = C::ManagedIdentityCredential.new(env: {}, imds_endpoint: endpoint, clock: @clock, **)
+
+  def test_an_endpoint_that_sends_without_end_is_cut_off
+    fake = server.on("GET", "/t") { [200, {}, "x" * ((64 * 1024) + 1)] }
+
+    assert_equal "The managed identity endpoint's answer is longer than 65536 bytes.",
+                 assert_raises(C::AzureCredentialError) { managed("#{fake.address}/t").token(SCOPE) }.message
+
+    peer = HkdfGuardTest::SlowPeer.endless_line("HTTP/1.1 200 OK\r\nX-Long: ", 1024 * 1024)
+    error = assert_raises(C::AzureCredentialError) { managed("http://127.0.0.1:#{peer.port}/t").token(SCOPE) }
+
+    assert_match(/status line and headers are longer than 65536 bytes/, error.message)
+  ensure
+    peer&.close
+  end
+
+  def test_an_endpoint_that_trickles_its_answer_times_out
+    peer = HkdfGuardTest::SlowPeer.new do |socket|
+      socket.write("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n")
+      loop { socket.write("x") && sleep(0.1) }
+    end
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    error = assert_raises(C::AzureCredentialError) do
+      managed("http://127.0.0.1:#{peer.port}/t", timeout: 0.5).token(SCOPE)
+    end
+
+    assert_equal "No managed identity endpoint answered (it took more than 0.5 seconds).", error.message
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5
+  ensure
+    peer&.close
   end
 
   def server = HkdfGuardTest::FakeVault.new.tap { |s| @servers << s }

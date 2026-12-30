@@ -51,6 +51,46 @@ class VaultHttpTest < Minitest::Test
     assert_match(/isn't absolute/, refusal.call("https:///path"))
   end
 
+  def test_api_base_can_require_https
+    refusal = ->(address) { assert_raises(ArgumentError) { H.api_base(address, require_https: true) }.message }
+
+    assert_equal "https://127.0.0.1:8200/v1/", H.api_base("https://127.0.0.1:8200", require_https: true).to_s
+    ["http://127.0.0.1:8200/", "http://[::1]:8200/", "http://localhost:8200/"].each do |address|
+      assert_equal "Vault's address '#{address}' must be https: require_https is set, which refuses http on a " \
+                   "loopback address too.", refusal.call(address)
+    end
+  end
+
+  def test_a_secrets_mount_path_never_reaches_vaults_own_apis
+    refused = ->(path, allow) { assert_raises(ArgumentError, path) { H.check_secrets_mount_path(path, allow) }.message }
+
+    %w[secret kv/team-a system authors identity-kv kv/sys2].each do |path|
+      assert H.check_secrets_mount_path(path, false)
+    end
+    assert_equal "The mount path 'SYS/x' has the segment 'SYS', which is Vault's own API and never where a secrets " \
+                 "engine is mounted.", refused.call("SYS/x", false)
+    assert_equal "The mount path 'admin/sys' has the segment 'sys', which is Vault's own API under a namespace and " \
+                 "never where a secrets engine is mounted; set allow_reserved_mount_segments if one really is.",
+                 refused.call("admin/sys", false)
+    %w[sys auth/token identity /sys a/b/Auth a//identity/x a/sys/b].each { |path| refused.call(path, false) }
+    %w[sys auth/token Identity //sys].each { |path| refused.call(path, true) }
+
+    %w[a/b/Auth team/sys].each { |path| assert H.check_secrets_mount_path(path, true) }
+    refused.call("team/sys", "false")
+  end
+
+  def test_a_secrets_path_straight_after_a_mount_never_reaches_a_namespaces_own_apis
+    %w[app sys2 my/system x/authors].each { |path| assert_nil H.check_secret_path_after_mount(path, false) }
+    %w[sys sys/policies/acl/x AUTH/token/create team/sys/mounts /identity/entity a/b/identity].each do |path|
+      message = assert_raises(ArgumentError, path) { H.check_secret_path_after_mount(path, false) }.message
+
+      assert_match(/has a segment that is Vault's own API/, message)
+      refute_includes message, path unless path == "sys"
+
+      assert_nil H.check_secret_path_after_mount(path, true)
+    end
+  end
+
   def test_without_query
     assert_equal "https://h/p", H.without_query(URI("https://u@h/p?q#f")).to_s
     plain = URI("https://h/p")
@@ -78,6 +118,9 @@ class VaultHttpTest < Minitest::Test
   def test_check_settings
     assert_nil H.check_settings("secret", nil, 30, 3, 0.2)
     assert_nil H.check_settings("kv/a", "team/prod", 0.5, 10, 10)
+    assert_nil H.check_settings("kv/sys", nil, 30, 3, 0, allow_reserved_mount_segments: true)
+    assert_raises(ArgumentError) { H.check_settings("kv/sys", nil, 30, 3, 0) }
+    assert_raises(ArgumentError) { H.check_settings("sys", nil, 30, 3, 0, allow_reserved_mount_segments: true) }
     {
       ["bad path", nil, 30, 3, 0] => "The mount path 'bad path' isn't a Vault path.",
       ["secret", "a//b", 30, 3, 0] => "The namespace 'a//b' isn't a Vault path.",

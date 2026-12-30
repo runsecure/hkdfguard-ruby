@@ -94,6 +94,8 @@ module HkdfGuardTest
 
     def self.warm_up(service)
       @warm_up ||= begin
+        # A test host is a developer machine: on macOS its library may be the per-user install.
+        HkdfGuard::Native::Interop.allow_mac_user_install
         reserve_session_memory
         NativeEnvironment.within_timeout(service) do
           HkdfGuard::Native::Interop::HkdfGuardNative.generate_and_wrap_dek(service).status

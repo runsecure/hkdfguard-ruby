@@ -35,9 +35,16 @@ class AzureKeyVaultSecretCacheIntegrationTest < Minitest::Test
     credential = if ENV["HKDFGUARD_TEST_AZURE_CREDENTIAL"] == "managed-identity"
                    HkdfGuard::Cache::ManagedIdentityCredential.new
                  else
-                   HkdfGuard::Cache::AzureCliCredential.new
+                   HkdfGuard::Cache::AzureCliCredential.new(command: azure_cli)
                  end
     @cache = Cache.new("https://#{uri.host}", credential, HkdfGuardTest::Secrets.ring)
+  end
+
+  # The CLI on this developer's PATH, which the credential itself never searches.
+  def azure_cli
+    name = Gem.win_platform? ? "az.cmd" : "az"
+    ENV.fetch("PATH", "").split(File::PATH_SEPARATOR).map { |dir| File.expand_path(name, dir) }
+       .find { |path| File.executable?(path) } || flunk("The Azure CLI isn't on PATH.")
   end
 
   def expected

@@ -94,8 +94,10 @@ extension would load from a usually user-writable gem directory before any check
 opened only by its absolute path, and only after `hkdfguard-native-interop` has verified it:
 
 - **macOS** (Apple silicon, 13 or later):
-  `/Library/Application Support/HkdfGuard/v1/libhkdfguard.dylib`, else the per-user install. Owner and
-  permissions of the file and every folder above it, no injecting or substituting `DYLD_*` variable
+  `/Library/Application Support/HkdfGuard/v1/libhkdfguard.dylib`. The per-user install, which any
+  program running as the user can replace, is used only when that is missing and the application has
+  called `HkdfGuard::Native::Interop.allow_mac_user_install` before anything loads the library: for a
+  developer machine. Owner and permissions of the file and every folder above it, no injecting or substituting `DYLD_*` variable
   (`DYLD_LIBRARY_PATH` and the `DYLD_FALLBACK_*` ones included, whatever they hold) in the
   environment the process started with (`sysctl KERN_PROCARGS2`, read when the gem is required; if
   it can't be read, or was overwritten by a process title change, the load is refused) or in the
@@ -107,7 +109,9 @@ opened only by its absolute path, and only after `hkdfguard-native-interop` has 
   load is refused) and in the current one, the Ruby executable's `DT_RPATH` (searched before
   `LD_LIBRARY_PATH`, so each of its directories must be root's too, `$ORIGIN` being the executable's
   directory), every object the dynamic linker would load (asked in list mode, which runs none of them),
-  and after loading, every object it did load. Require the HkdfGuard gems before changing the process
+  and after loading, every object it did load. The package that installed the library, by dpkg's or rpm's
+  own record, must be `libhkdfguard1` (`hkdfguard-libs` on Fedora-family distributions) 0.9.4 or later;
+  a library no package owns is refused. Require the HkdfGuard gems before changing the process
   title (`Process.setproctitle`, `$0 =`).
 - **Windows**: `%ProgramFiles%\HkdfGuard\v1\HkdfGuard.dll`, its ACLs, publisher signature (refused
   if its certificate is revoked or explicitly distrusted), PE header and version, with imports from
@@ -198,7 +202,8 @@ By design, besides the above:
   (`CryptographicError`, `AuthenticationTagMismatchError`, `KeyNotFoundError`, ...), with the same
   messages where .NET's tests pin them. `ArgumentError` is Ruby's own.
 - The caches for Azure Key Vault and Google Secret Manager call the REST APIs, not an SDK. Azure ships
-  `AzureCliCredential` and `ManagedIdentityCredential` instead of `DefaultAzureCredential`; Google takes
+  `AzureCliCredential` (which takes the CLI's absolute path, such as `command: "/usr/bin/az"`, and never
+  looks it up in `PATH`) and `ManagedIdentityCredential` instead of `DefaultAzureCredential`; Google takes
   a googleauth credential or anything answering `token(scope)`.
 - The Vault client makes one connection per request with `Net::HTTP`, and its generated methods are
   snake_case (`secrets.kv_v2_read`).

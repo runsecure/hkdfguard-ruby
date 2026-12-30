@@ -85,7 +85,7 @@ module HkdfGuard
         def kv_v1_read(path, options = nil)
           raise ArgumentError, "path is required." if path.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "kv-v1"), "options.mount_path") + "/" + VaultClient.escape_path_segment(path, "path")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "kv-v1"), "options.mount_path") + "/" + VaultClient.escape_secret_path(path, options, "path")
           query = VaultClient.query_parameters(options)
           @client.perform("GET", request_path, nil, query, options, nil)
         end
@@ -102,7 +102,7 @@ module HkdfGuard
           raise ArgumentError, "path is required." if path.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "kv-v1"), "options.mount_path") + "/" + VaultClient.escape_path_segment(path, "path")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "kv-v1"), "options.mount_path") + "/" + VaultClient.escape_secret_path(path, options, "path")
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -117,7 +117,7 @@ module HkdfGuard
         def kv_v1_delete(path, options = nil)
           raise ArgumentError, "path is required." if path.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "kv-v1"), "options.mount_path") + "/" + VaultClient.escape_path_segment(path, "path")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "kv-v1"), "options.mount_path") + "/" + VaultClient.escape_secret_path(path, options, "path")
           query = VaultClient.query_parameters(options)
           @client.perform("DELETE", request_path, nil, query, options, nil)
         end
@@ -132,7 +132,7 @@ module HkdfGuard
         def kv_v1_list(path, options = nil)
           raise ArgumentError, "path is required." if path.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "kv-v1"), "options.mount_path") + "/" + VaultClient.escape_path_segment(path, "path") + "/"
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "kv-v1"), "options.mount_path") + "/" + VaultClient.escape_secret_path(path, options, "path") + "/"
           query = VaultClient.query_parameters(options)
           query << %w[list true]
           @client.perform("GET", request_path, nil, query, options, Schema::StandardListResponse)
@@ -145,7 +145,7 @@ module HkdfGuard
         # options: Settings for this request; its mount_path is where the secrets engine is mounted, "kv-v2" by default.
         # Returns a VaultResponse whose data is a Schema::KvV2ReadConfigurationResponse, or nil if Vault's answer has no body; raises VaultResponseError if Vault refuses the request.
         def kv_v2_read_configuration(options = nil)
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "kv-v2"), "options.mount_path") + "/config"
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "kv-v2"), "options.mount_path") + "/config"
           query = VaultClient.query_parameters(options)
           @client.perform("GET", request_path, nil, query, options, Schema::KvV2ReadConfigurationResponse)
         end
@@ -160,7 +160,7 @@ module HkdfGuard
         def kv_v2_configure(request, options = nil)
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "kv-v2"), "options.mount_path") + "/config"
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "kv-v2"), "options.mount_path") + "/config"
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -175,7 +175,7 @@ module HkdfGuard
         def kv_v2_read(path, options = nil)
           raise ArgumentError, "path is required." if path.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "kv-v2"), "options.mount_path") + "/data/" + VaultClient.escape_path_segment(path, "path")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "kv-v2"), "options.mount_path") + "/data/" + VaultClient.escape_path_segment(path, "path")
           query = VaultClient.query_parameters(options)
           @client.perform("GET", request_path, nil, query, options, Schema::KvV2ReadResponse)
         end
@@ -192,7 +192,7 @@ module HkdfGuard
           raise ArgumentError, "path is required." if path.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "kv-v2"), "options.mount_path") + "/data/" + VaultClient.escape_path_segment(path, "path")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "kv-v2"), "options.mount_path") + "/data/" + VaultClient.escape_path_segment(path, "path")
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, Schema::KvV2WriteResponse)
         end
@@ -207,7 +207,7 @@ module HkdfGuard
         def kv_v2_delete(path, options = nil)
           raise ArgumentError, "path is required." if path.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "kv-v2"), "options.mount_path") + "/data/" + VaultClient.escape_path_segment(path, "path")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "kv-v2"), "options.mount_path") + "/data/" + VaultClient.escape_path_segment(path, "path")
           query = VaultClient.query_parameters(options)
           @client.perform("DELETE", request_path, nil, query, options, nil)
         end
@@ -224,7 +224,7 @@ module HkdfGuard
           raise ArgumentError, "path is required." if path.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "kv-v2"), "options.mount_path") + "/delete/" + VaultClient.escape_path_segment(path, "path")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "kv-v2"), "options.mount_path") + "/delete/" + VaultClient.escape_path_segment(path, "path")
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -241,7 +241,7 @@ module HkdfGuard
           raise ArgumentError, "path is required." if path.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "kv-v2"), "options.mount_path") + "/destroy/" + VaultClient.escape_path_segment(path, "path")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "kv-v2"), "options.mount_path") + "/destroy/" + VaultClient.escape_path_segment(path, "path")
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -256,7 +256,7 @@ module HkdfGuard
         def kv_v2_read_metadata(path, options = nil)
           raise ArgumentError, "path is required." if path.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "kv-v2"), "options.mount_path") + "/metadata/" + VaultClient.escape_path_segment(path, "path")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "kv-v2"), "options.mount_path") + "/metadata/" + VaultClient.escape_path_segment(path, "path")
           query = VaultClient.query_parameters(options)
           @client.perform("GET", request_path, nil, query, options, Schema::KvV2ReadMetadataResponse)
         end
@@ -273,7 +273,7 @@ module HkdfGuard
           raise ArgumentError, "path is required." if path.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "kv-v2"), "options.mount_path") + "/metadata/" + VaultClient.escape_path_segment(path, "path")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "kv-v2"), "options.mount_path") + "/metadata/" + VaultClient.escape_path_segment(path, "path")
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -288,7 +288,7 @@ module HkdfGuard
         def kv_v2_delete_metadata_and_all_versions(path, options = nil)
           raise ArgumentError, "path is required." if path.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "kv-v2"), "options.mount_path") + "/metadata/" + VaultClient.escape_path_segment(path, "path")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "kv-v2"), "options.mount_path") + "/metadata/" + VaultClient.escape_path_segment(path, "path")
           query = VaultClient.query_parameters(options)
           @client.perform("DELETE", request_path, nil, query, options, nil)
         end
@@ -303,7 +303,7 @@ module HkdfGuard
         def kv_v2_list(path, options = nil)
           raise ArgumentError, "path is required." if path.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "kv-v2"), "options.mount_path") + "/metadata/" + VaultClient.escape_path_segment(path, "path") + "/"
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "kv-v2"), "options.mount_path") + "/metadata/" + VaultClient.escape_path_segment(path, "path") + "/"
           query = VaultClient.query_parameters(options)
           query << %w[list true]
           @client.perform("GET", request_path, nil, query, options, Schema::StandardListResponse)
@@ -319,7 +319,7 @@ module HkdfGuard
         def kv_v2_read_subkeys(path, options = nil)
           raise ArgumentError, "path is required." if path.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "kv-v2"), "options.mount_path") + "/subkeys/" + VaultClient.escape_path_segment(path, "path")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "kv-v2"), "options.mount_path") + "/subkeys/" + VaultClient.escape_path_segment(path, "path")
           query = VaultClient.query_parameters(options)
           @client.perform("GET", request_path, nil, query, options, Schema::KvV2ReadSubkeysResponse)
         end
@@ -336,7 +336,7 @@ module HkdfGuard
           raise ArgumentError, "path is required." if path.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "kv-v2"), "options.mount_path") + "/undelete/" + VaultClient.escape_path_segment(path, "path")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "kv-v2"), "options.mount_path") + "/undelete/" + VaultClient.escape_path_segment(path, "path")
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -351,7 +351,7 @@ module HkdfGuard
         def transit_back_up_key(name, options = nil)
           raise ArgumentError, "name is required." if name.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/backup/" + VaultClient.escape_name_segment(name, "name")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/backup/" + VaultClient.escape_name_segment(name, "name")
           query = VaultClient.query_parameters(options)
           @client.perform("GET", request_path, nil, query, options, nil)
         end
@@ -368,7 +368,7 @@ module HkdfGuard
           raise ArgumentError, "destination is required." if destination.nil?
           raise ArgumentError, "source is required." if source.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/byok-export/" + VaultClient.escape_name_segment(destination, "destination") + "/" + VaultClient.escape_name_segment(source, "source")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/byok-export/" + VaultClient.escape_name_segment(destination, "destination") + "/" + VaultClient.escape_name_segment(source, "source")
           query = VaultClient.query_parameters(options)
           @client.perform("GET", request_path, nil, query, options, nil)
         end
@@ -387,7 +387,7 @@ module HkdfGuard
           raise ArgumentError, "source is required." if source.nil?
           raise ArgumentError, "version is required." if version.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/byok-export/" + VaultClient.escape_name_segment(destination, "destination") + "/" + VaultClient.escape_name_segment(source, "source") + "/" + VaultClient.escape_name_segment(version, "version")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/byok-export/" + VaultClient.escape_name_segment(destination, "destination") + "/" + VaultClient.escape_name_segment(source, "source") + "/" + VaultClient.escape_name_segment(version, "version")
           query = VaultClient.query_parameters(options)
           @client.perform("GET", request_path, nil, query, options, nil)
         end
@@ -399,7 +399,7 @@ module HkdfGuard
         # options: Settings for this request; its mount_path is where the secrets engine is mounted, "transit" by default.
         # Returns a VaultResponse whose data is the JSON as it is, or nil if Vault's answer has no body; raises VaultResponseError if Vault refuses the request.
         def transit_read_cache_configuration(options = nil)
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/cache-config"
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/cache-config"
           query = VaultClient.query_parameters(options)
           @client.perform("GET", request_path, nil, query, options, nil)
         end
@@ -414,7 +414,7 @@ module HkdfGuard
         def transit_configure_cache(request, options = nil)
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/cache-config"
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/cache-config"
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -426,7 +426,7 @@ module HkdfGuard
         # options: Settings for this request; its mount_path is where the secrets engine is mounted, "transit" by default.
         # Returns a VaultResponse whose data is the JSON as it is, or nil if Vault's answer has no body; raises VaultResponseError if Vault refuses the request.
         def transit_read_keys_configuration(options = nil)
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/config/keys"
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/config/keys"
           query = VaultClient.query_parameters(options)
           @client.perform("GET", request_path, nil, query, options, nil)
         end
@@ -441,7 +441,7 @@ module HkdfGuard
         def transit_configure_keys(request, options = nil)
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/config/keys"
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/config/keys"
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -460,7 +460,7 @@ module HkdfGuard
           raise ArgumentError, "plaintext is required." if plaintext.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/datakey/" + VaultClient.escape_name_segment(plaintext, "plaintext") + "/" + VaultClient.escape_name_segment(name, "name")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/datakey/" + VaultClient.escape_name_segment(plaintext, "plaintext") + "/" + VaultClient.escape_name_segment(name, "name")
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -477,7 +477,7 @@ module HkdfGuard
           raise ArgumentError, "name is required." if name.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/decrypt/" + VaultClient.escape_name_segment(name, "name")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/decrypt/" + VaultClient.escape_name_segment(name, "name")
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -494,7 +494,7 @@ module HkdfGuard
           raise ArgumentError, "name is required." if name.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/encrypt/" + VaultClient.escape_name_segment(name, "name")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/encrypt/" + VaultClient.escape_name_segment(name, "name")
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -511,7 +511,7 @@ module HkdfGuard
           raise ArgumentError, "name is required." if name.nil?
           raise ArgumentError, "type is required." if type.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/export/" + VaultClient.escape_name_segment(type, "type") + "/" + VaultClient.escape_name_segment(name, "name")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/export/" + VaultClient.escape_name_segment(type, "type") + "/" + VaultClient.escape_name_segment(name, "name")
           query = VaultClient.query_parameters(options)
           @client.perform("GET", request_path, nil, query, options, nil)
         end
@@ -530,7 +530,7 @@ module HkdfGuard
           raise ArgumentError, "type is required." if type.nil?
           raise ArgumentError, "version is required." if version.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/export/" + VaultClient.escape_name_segment(type, "type") + "/" + VaultClient.escape_name_segment(name, "name") + "/" + VaultClient.escape_name_segment(version, "version")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/export/" + VaultClient.escape_name_segment(type, "type") + "/" + VaultClient.escape_name_segment(name, "name") + "/" + VaultClient.escape_name_segment(version, "version")
           query = VaultClient.query_parameters(options)
           @client.perform("GET", request_path, nil, query, options, nil)
         end
@@ -545,7 +545,7 @@ module HkdfGuard
         def transit_hash(request, options = nil)
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/hash"
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/hash"
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -562,7 +562,7 @@ module HkdfGuard
           raise ArgumentError, "urlalgorithm is required." if urlalgorithm.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/hash/" + VaultClient.escape_name_segment(urlalgorithm, "urlalgorithm")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/hash/" + VaultClient.escape_name_segment(urlalgorithm, "urlalgorithm")
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -579,7 +579,7 @@ module HkdfGuard
           raise ArgumentError, "name is required." if name.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/hmac/" + VaultClient.escape_name_segment(name, "name")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/hmac/" + VaultClient.escape_name_segment(name, "name")
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -598,7 +598,7 @@ module HkdfGuard
           raise ArgumentError, "urlalgorithm is required." if urlalgorithm.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/hmac/" + VaultClient.escape_name_segment(name, "name") + "/" + VaultClient.escape_name_segment(urlalgorithm, "urlalgorithm")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/hmac/" + VaultClient.escape_name_segment(name, "name") + "/" + VaultClient.escape_name_segment(urlalgorithm, "urlalgorithm")
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -610,7 +610,7 @@ module HkdfGuard
         # options: Settings for this request; its mount_path is where the secrets engine is mounted, "transit" by default.
         # Returns a VaultResponse whose data is a Schema::StandardListResponse, or nil if Vault's answer has no body; raises VaultResponseError if Vault refuses the request.
         def transit_list_keys(options = nil)
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/keys/"
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/keys/"
           query = VaultClient.query_parameters(options)
           query << %w[list true]
           @client.perform("GET", request_path, nil, query, options, Schema::StandardListResponse)
@@ -626,7 +626,7 @@ module HkdfGuard
         def transit_read_key(name, options = nil)
           raise ArgumentError, "name is required." if name.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/keys/" + VaultClient.escape_name_segment(name, "name")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/keys/" + VaultClient.escape_name_segment(name, "name")
           query = VaultClient.query_parameters(options)
           @client.perform("GET", request_path, nil, query, options, nil)
         end
@@ -643,7 +643,7 @@ module HkdfGuard
           raise ArgumentError, "name is required." if name.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/keys/" + VaultClient.escape_name_segment(name, "name")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/keys/" + VaultClient.escape_name_segment(name, "name")
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -658,7 +658,7 @@ module HkdfGuard
         def transit_delete_key(name, options = nil)
           raise ArgumentError, "name is required." if name.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/keys/" + VaultClient.escape_name_segment(name, "name")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/keys/" + VaultClient.escape_name_segment(name, "name")
           query = VaultClient.query_parameters(options)
           @client.perform("DELETE", request_path, nil, query, options, nil)
         end
@@ -675,7 +675,7 @@ module HkdfGuard
           raise ArgumentError, "name is required." if name.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/keys/" + VaultClient.escape_name_segment(name, "name") + "/config"
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/keys/" + VaultClient.escape_name_segment(name, "name") + "/config"
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -692,7 +692,7 @@ module HkdfGuard
           raise ArgumentError, "name is required." if name.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/keys/" + VaultClient.escape_name_segment(name, "name") + "/csr"
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/keys/" + VaultClient.escape_name_segment(name, "name") + "/csr"
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -709,7 +709,7 @@ module HkdfGuard
           raise ArgumentError, "name is required." if name.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/keys/" + VaultClient.escape_name_segment(name, "name") + "/import"
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/keys/" + VaultClient.escape_name_segment(name, "name") + "/import"
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -726,7 +726,7 @@ module HkdfGuard
           raise ArgumentError, "name is required." if name.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/keys/" + VaultClient.escape_name_segment(name, "name") + "/import_version"
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/keys/" + VaultClient.escape_name_segment(name, "name") + "/import_version"
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -743,7 +743,7 @@ module HkdfGuard
           raise ArgumentError, "name is required." if name.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/keys/" + VaultClient.escape_name_segment(name, "name") + "/rotate"
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/keys/" + VaultClient.escape_name_segment(name, "name") + "/rotate"
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -760,7 +760,7 @@ module HkdfGuard
           raise ArgumentError, "name is required." if name.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/keys/" + VaultClient.escape_name_segment(name, "name") + "/set-certificate"
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/keys/" + VaultClient.escape_name_segment(name, "name") + "/set-certificate"
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -777,7 +777,7 @@ module HkdfGuard
           raise ArgumentError, "name is required." if name.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/keys/" + VaultClient.escape_name_segment(name, "name") + "/trim"
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/keys/" + VaultClient.escape_name_segment(name, "name") + "/trim"
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -792,7 +792,7 @@ module HkdfGuard
         def transit_generate_random(request, options = nil)
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/random"
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/random"
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -809,7 +809,7 @@ module HkdfGuard
           raise ArgumentError, "source is required." if source.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/random/" + VaultClient.escape_name_segment(source, "source")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/random/" + VaultClient.escape_name_segment(source, "source")
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -828,7 +828,7 @@ module HkdfGuard
           raise ArgumentError, "urlbytes is required." if urlbytes.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/random/" + VaultClient.escape_name_segment(source, "source") + "/" + VaultClient.escape_name_segment(urlbytes, "urlbytes")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/random/" + VaultClient.escape_name_segment(source, "source") + "/" + VaultClient.escape_name_segment(urlbytes, "urlbytes")
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -845,7 +845,7 @@ module HkdfGuard
           raise ArgumentError, "urlbytes is required." if urlbytes.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/random/" + VaultClient.escape_name_segment(urlbytes, "urlbytes")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/random/" + VaultClient.escape_name_segment(urlbytes, "urlbytes")
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -860,7 +860,7 @@ module HkdfGuard
         def transit_restore_key(request, options = nil)
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/restore"
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/restore"
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -877,7 +877,7 @@ module HkdfGuard
           raise ArgumentError, "name is required." if name.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/restore/" + VaultClient.escape_name_segment(name, "name")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/restore/" + VaultClient.escape_name_segment(name, "name")
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -894,7 +894,7 @@ module HkdfGuard
           raise ArgumentError, "name is required." if name.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/rewrap/" + VaultClient.escape_name_segment(name, "name")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/rewrap/" + VaultClient.escape_name_segment(name, "name")
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -911,7 +911,7 @@ module HkdfGuard
           raise ArgumentError, "name is required." if name.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/sign/" + VaultClient.escape_name_segment(name, "name")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/sign/" + VaultClient.escape_name_segment(name, "name")
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -930,7 +930,7 @@ module HkdfGuard
           raise ArgumentError, "urlalgorithm is required." if urlalgorithm.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/sign/" + VaultClient.escape_name_segment(name, "name") + "/" + VaultClient.escape_name_segment(urlalgorithm, "urlalgorithm")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/sign/" + VaultClient.escape_name_segment(name, "name") + "/" + VaultClient.escape_name_segment(urlalgorithm, "urlalgorithm")
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -947,7 +947,7 @@ module HkdfGuard
           raise ArgumentError, "name is required." if name.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/verify/" + VaultClient.escape_name_segment(name, "name")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/verify/" + VaultClient.escape_name_segment(name, "name")
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -966,7 +966,7 @@ module HkdfGuard
           raise ArgumentError, "urlalgorithm is required." if urlalgorithm.nil?
           raise ArgumentError, "request is required." if request.nil?
 
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/verify/" + VaultClient.escape_name_segment(name, "name") + "/" + VaultClient.escape_name_segment(urlalgorithm, "urlalgorithm")
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/verify/" + VaultClient.escape_name_segment(name, "name") + "/" + VaultClient.escape_name_segment(urlalgorithm, "urlalgorithm")
           query = VaultClient.query_parameters(options)
           @client.perform("POST", request_path, request, query, options, nil)
         end
@@ -978,7 +978,7 @@ module HkdfGuard
         # options: Settings for this request; its mount_path is where the secrets engine is mounted, "transit" by default.
         # Returns a VaultResponse whose data is the JSON as it is, or nil if Vault's answer has no body; raises VaultResponseError if Vault refuses the request.
         def transit_read_wrapping_key(options = nil)
-          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.mount_path_or(options, "transit"), "options.mount_path") + "/wrapping_key"
+          request_path = "/v1/" + VaultClient.escape_path_segment(VaultClient.secrets_mount_path_or(options, "transit"), "options.mount_path") + "/wrapping_key"
           query = VaultClient.query_parameters(options)
           @client.perform("GET", request_path, nil, query, options, nil)
         end

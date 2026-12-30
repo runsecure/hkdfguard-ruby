@@ -169,7 +169,9 @@ Keep the files on a local filesystem. On Linux and macOS a file on NFS, SMB, a v
 folder or a FUSE mount is refused, since the owner and mode shown there are its server's to choose.
 FUSE is accepted when root or a trusted user mounted it. On macOS, so is a volume; one that ignores
 ownership is refused. Docker Desktop's bind mounts, which show every file as root's, are accepted for
-development.
+development. On Linux, a disk or disk image a desktop user has mounted (`/run/media/<user>`,
+`/media/<user>`) can't be told from the system's own, and its files can show as root's: never configure a
+path on one.
 
 On Linux and macOS files are read without a lock, so another process holding one (`flock`) neither
 blocks a read nor protects a file it is rewriting. Replace a certificate or key by writing the new

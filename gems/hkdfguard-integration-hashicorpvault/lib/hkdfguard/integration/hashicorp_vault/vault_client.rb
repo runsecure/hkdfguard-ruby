@@ -19,15 +19,16 @@ module HkdfGuard
       # Vault's errors; a redirect not followed is a VaultRedirectError. Thread-safe; #clone shares the
       # connection settings and copies everything else.
       class VaultClient
+        extend VaultPaths
+
         # The purpose to create the token protector with, so a token protected for the client can't be
         # decrypted as anything else, nor anything else as it.
         TOKEN_PURPOSE = "HkdfGuard.Integration.HashiCorpVault.Token"
         HEALTH_PATH = "/v1/sys/health"
         REDIRECTS = [301, 302, 307, 308].freeze
-        UNRESERVED = /[^A-Za-z0-9\-._~]/n
         PATH_CHARACTERS = %r{[^/A-Za-z0-9\-._~!$&'()*+,;=:@]}n
         OTHER_HOST = "the redirect goes to another host than Vault's address, and redirect_hosts doesn't list it"
-        private_constant :HEALTH_PATH, :REDIRECTS, :UNRESERVED, :PATH_CHARACTERS, :OTHER_HOST
+        private_constant :HEALTH_PATH, :REDIRECTS, :PATH_CHARACTERS, :OTHER_HOST
 
         # A request as callbacks see it: method, uri, and headers (lower-case names to Arrays of values),
         # which a request callback may add to.
@@ -53,9 +54,9 @@ module HkdfGuard
         attr_reader :token_protector
 
         # token_protector: key_ring.create_protector(TOKEN_PURPOSE). options: VaultClientOptions, copied;
-        # nil for the defaults. logger: retries (event 1), redirects (event 2) and TLS verification turned
-        # off (event 3). sleeper and clock are for tests. Raises ArgumentError for an address or setting
-        # that can't be used, or TLS options that can't be read.
+        # nil for the defaults. logger: retries (event 1), redirects (event 2), TLS verification turned off
+        # (event 3) and CAs taken from the environment (event 4). sleeper and clock are for tests. Raises
+        # ArgumentError for an address or setting that can't be used, or TLS options that can't be read.
         def initialize(token_protector, options = nil, logger: nil, sleeper: Kernel.method(:sleep), clock: nil)
           raise ArgumentError, "A token protector is required." if token_protector.nil?
 
@@ -70,6 +71,7 @@ module HkdfGuard
           @sleeper = sleeper
           @clock = clock || -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }
           @transport = HttpTransport.new(URI(base), tls: options.tls, logger: logger, unix_socket: socket,
+                                                    allow_unencrypted_http: options.allow_unencrypted_http,
                                                     clock: @clock)
           @check_retry = options.retry_options.check_retry || VaultRetryOptions.method(:default_retry_policy)
           @backoff = options.retry_options.backoff || VaultRetryOptions.method(:linear_jitter_backoff)
@@ -253,51 +255,6 @@ module HkdfGuard
           end
         end
 
-        # For the generated methods: options' mount path, or the endpoint's default.
-        def self.mount_path_or(options, default_mount_path)
-          mount_path = options&.mount_path
-          mount_path = mount_path&.delete_prefix("/")&.delete_suffix("/")
-          mount_path.nil? || mount_path.empty? ? default_mount_path : mount_path
-        end
-
-        # For the generated methods: a mount path or a secret's path, which may be several segments -
-        # sent as one, its '/' escaped, which Vault decodes. A "." or ".." segment anywhere is refused, and
-        # an empty one ("/", "a//b", "/a"), as the generic methods refuse them.
-        def self.escape_path_segment(value, parameter = "value")
-          raise ArgumentError, "A path parameter can't be empty (#{parameter})." if value.to_s.empty?
-
-          segments = value.to_s.split("/", -1)
-          raise ArgumentError, "A path parameter can't have an empty segment (#{parameter})." if segments.any?(&:empty?)
-          if segments.intersect?([".", ".."])
-            raise ArgumentError, "A path parameter can't hold a '.' or '..' segment: it would be resolved as a " \
-                                 "relative path (#{parameter})."
-          end
-
-          escape_data(value.to_s)
-        end
-
-        # For the generated methods: a parameter that names one thing - a key, a role, a user - so is one
-        # segment. A '/' is refused (Vault decodes an escaped one, so "victim/rotate" would reach another
-        # endpoint with the client's token), and '\' with it, which some proxies read as '/'.
-        def self.escape_name_segment(value, parameter = "value")
-          value = value.to_s
-          raise ArgumentError, "A path parameter can't be empty (#{parameter})." if value.empty?
-          if value.match?(%r{[/\\]})
-            raise ArgumentError,
-                  "This parameter (#{parameter}) names one path segment, so can't hold '/' or '\\': Vault would " \
-                  "read what follows as more of the path, and the request would reach another endpoint. " \
-                  "Validate names that come from outside the application; for a path Vault itself allows " \
-                  "a '/' in, use the generic read, write, list and delete methods."
-          end
-          if [".", ".."].include?(value)
-            raise ArgumentError,
-                  "'#{value}' can't be a path parameter (#{parameter}): it would be resolved as a relative " \
-                  "path segment."
-          end
-
-          escape_data(value)
-        end
-
         # For the generated methods: options' query parameters, to add the endpoint's own to.
         def self.query_parameters(options)
           (options&.query_parameters || []).to_a.map { |name, value| [name.to_s, value.to_s] }
@@ -311,9 +268,6 @@ module HkdfGuard
           else value.to_s
           end
         end
-
-        # Uri.EscapeDataString: everything but unreserved characters, as UTF-8 %XX.
-        def self.escape_data(value) = value.b.gsub(UNRESERVED) { |byte| format("%%%02X", byte.ord) }
 
         private
 
@@ -414,8 +368,7 @@ module HkdfGuard
           if from.scheme == "https" && location.scheme != "https"
             fail_redirect.call("the redirect would cause a protocol downgrade")
           end
-          unless location.scheme == "https" ||
-                 (location.scheme == "http" && (@options.allow_unencrypted_http || VaultHttp.loopback?(location)))
+          unless location.scheme == "https" || self.class.send(:plain_http_allowed?, @options, location)
             fail_redirect.call("the redirect would send the token over unencrypted http")
           end
           fail_redirect.call(OTHER_HOST) unless @redirect_origins.include?(VaultClientOptions.origin(location))
@@ -549,8 +502,9 @@ module HkdfGuard
             unless uri.absolute? && !uri.host.to_s.empty?
               raise ArgumentError, "Vault's address #{VaultHttp.redacted(uri)} isn't absolute, e.g. https://vault.example.com:8200."
             end
-            unless uri.scheme == "https" ||
-                   (uri.scheme == "http" && (options.allow_unencrypted_http || VaultHttp.loopback?(uri)))
+
+            VaultHttp.check_https_required(uri, options.require_https)
+            unless uri.scheme == "https" || plain_http_allowed?(options, uri)
               raise ArgumentError,
                     "Vault's address #{VaultHttp.redacted(uri)} must be https; http is allowed only on a loopback " \
                     "address (a local Vault Agent or dev server), or with allow_unencrypted_http, since every " \
@@ -564,6 +518,11 @@ module HkdfGuard
             base = uri.dup
             base.path = uri.path.sub(%r{/+\z}, "")
             [base.to_s, nil]
+          end
+
+          def plain_http_allowed?(options, uri)
+            uri.scheme == "http" && !options.require_https &&
+              (options.allow_unencrypted_http || VaultHttp.loopback?(uri))
           end
 
           def parse_address(address)

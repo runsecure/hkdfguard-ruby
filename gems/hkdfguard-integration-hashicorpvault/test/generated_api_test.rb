@@ -48,6 +48,29 @@ class GeneratedApiTest < Minitest::Test
     assert_equal 77, files.keys.grep(%r{\Aschema/}).size
   end
 
+  def test_a_secrets_method_never_reaches_vaults_own_apis
+    fake = vault.json("GET", "/v1/team%2Fsys/data/x", { "data" => { "data" => {} } })
+    fake.json("GET", "/v1/kv-v1/sys%2Fx", { "data" => {} })
+    secrets = client(fake).secrets
+    mount = ->(path, **settings) { V::VaultRequestOptions.new(mount_path: path, **settings) }
+
+    ["sys", "/auth/token/", "admin/sys", "ns/Identity"].each do |path|
+      assert_raises(ArgumentError, path) { secrets.kv_v2_read("x", mount.call(path)) }
+    end
+    %w[sys/policies/acl/x team/auth/token].each do |path|
+      assert_raises(ArgumentError, path) { secrets.kv_v1_read(path) }
+      assert_raises(ArgumentError, path) { secrets.kv_v1_read(path, mount.call("admin")) }
+    end
+    assert_raises(ArgumentError) { secrets.kv_v2_read("x", mount.call("sys", allow_reserved_mount_segments: true)) }
+    assert_empty fake.received
+
+    allowed = mount.call(nil, allow_reserved_mount_segments: true)
+    secrets.kv_v2_read("x", allowed.with(mount_path: "team/sys"))
+    secrets.kv_v1_read("sys/x", allowed)
+
+    assert_equal 2, fake.received.size
+  end
+
   def test_a_generated_read_escapes_the_path_and_uses_the_default_or_given_mount
     fake = vault
     body = { "data" => { "data" => { "password" => "s3cret" }, "metadata" => { "version" => 3 } } }

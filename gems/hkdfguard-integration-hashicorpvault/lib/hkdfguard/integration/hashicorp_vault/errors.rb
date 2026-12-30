@@ -32,14 +32,15 @@ module HkdfGuard
         end
 
         # The error for a response: the errors body lists, as {"errors":[...]} or {"error":"..."};
-        # failing those, the body itself.
+        # failing those, the body itself. The message is one line, whatever Vault, or a proxy in front of
+        # it, says, so it can't forge another where it is logged; #errors holds what was said, as it was.
         def self.create(status, reason, body, request_method, request_uri)
-          reason = status.to_s if reason.nil? || reason.empty?
+          reason = reason.nil? || reason.empty? ? status.to_s : Diagnostics::LogText.single_line(reason)
           errors = vault_errors(body)
           fields = { status_code: status, request_method: request_method, request_uri: request_uri }
           if errors
-            return new("#{status} #{reason}: #{capped(errors.join(', '))}", errors: errors, raw_response_bytes: nil,
-                                                                            **fields)
+            listed = capped(Diagnostics::LogText.single_line(errors.join(", ")))
+            return new("#{status} #{reason}: #{listed}", errors: errors, raw_response_bytes: nil, **fields)
           end
 
           raw = body.nil? || body.empty? ? nil : body.b

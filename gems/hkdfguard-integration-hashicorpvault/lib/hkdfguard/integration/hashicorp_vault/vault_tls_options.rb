@@ -34,6 +34,12 @@ module HkdfGuard
         # (VAULT_CACERT); before server_certificate_pem (VAULT_CACERT_BYTES), before
         # server_certificate_directory (VAULT_CAPATH), every file in which must hold at least one.
         attr_accessor :server_certificate_file, :server_certificate_pem, :server_certificate_directory
+        # Lets SSL_CERT_FILE and SSL_CERT_DIR replace OpenSSL's default CAs, when no CA is given here;
+        # logged when they do. Default false: they are ignored, since whoever sets one could have the client
+        # trust a server of theirs.
+        attr_accessor :allow_ca_from_environment
+        # The variables VaultClientOptions.from_environment took the CAs above from, for the log.
+        attr_accessor :environment_ca_variables
         # The client certificate (VAULT_CLIENT_CERT) and its key (VAULT_CLIENT_KEY), each a file before PEM.
         attr_accessor :client_certificate_file, :client_certificate_pem, :client_certificate_key_file,
                       :client_certificate_key_pem
@@ -55,6 +61,8 @@ module HkdfGuard
 
         def initialize(**settings)
           @insecure_skip_verify = false
+          @allow_ca_from_environment = false
+          @environment_ca_variables = []
           @file_trust = SecureFile::KeyFileTrust::ADMINISTRATORS_ONLY
           settings.each do |name, value|
             raise ArgumentError, "Unknown TLS setting '#{name}'." unless respond_to?(:"#{name}=")
@@ -87,23 +95,53 @@ module HkdfGuard
         end
 
         # The settings a connection is made with, read now: every file, key and key store. logger is
-        # warned when certificate verification is turned off. Raises ArgumentError when a certificate,
-        # key or key store can't be read; a client certificate has no key or a key no certificate; a key
-        # store has no password, one password_protector didn't protect, or one that doesn't protect the
-        # store; or a key store is combined with the PEM it replaces.
+        # warned when certificate verification is turned off, or the CAs come from the environment. Raises
+        # ArgumentError when a certificate, key or key store can't be read; a client certificate has no key
+        # or a key no certificate; a key store has no password, one password_protector didn't protect, or
+        # one that doesn't protect the store; or a key store is combined with the PEM it replaces.
         def settings(logger = nil)
-          unless [true, false, nil].include?(insecure_skip_verify)
-            raise ArgumentError, "insecure_skip_verify must be true or false, not a #{insecure_skip_verify.class}."
+          %i[insecure_skip_verify allow_ca_from_environment].each do |switch|
+            value = public_send(switch)
+            next if [true, false, nil].include?(value)
+
+            raise ArgumentError, "#{switch} must be true or false, not a #{value.class}."
           end
 
           roots = server_certificates
+          default_store = default_roots if roots.nil?
+          variables = roots ? environment_ca_variables : used_openssl_variables
+          Log.certificate_authorities_from_environment(logger, variables) unless variables.empty?
           certificate, key, chain = client_certificate
           Log.certificate_verification_skipped(logger) if insecure_skip_verify
-          TlsSettings.new(roots: roots, server_name: server_name, skip_verify: insecure_skip_verify ? true : false,
-                          certificate: certificate, key: key, chain: chain)
+          TlsSettings.new(roots: roots, default_store: default_store, server_name: server_name,
+                          skip_verify: insecure_skip_verify ? true : false, certificate: certificate, key: key,
+                          chain: chain)
         end
 
+        # What replaces OpenSSL's default CAs when set.
+        OPENSSL_VARIABLES = [OpenSSL::X509::DEFAULT_CERT_FILE_ENV, OpenSSL::X509::DEFAULT_CERT_DIR_ENV].freeze
+        private_constant :OPENSSL_VARIABLES
+
         private
+
+        def used_openssl_variables
+          allow_ca_from_environment ? OPENSSL_VARIABLES.select { |name| ENV.key?(name) } : []
+        end
+
+        # OpenSSL's default CAs. Read now rather than left to Net::HTTP, whose own default store was read
+        # when openssl was loaded, from whatever the variables named then.
+        def default_roots
+          store = OpenSSL::X509::Store.new
+          if allow_ca_from_environment || OPENSSL_VARIABLES.none? { |name| ENV.key?(name) }
+            store.set_default_paths
+          else
+            file = OpenSSL::X509::DEFAULT_CERT_FILE
+            directory = OpenSSL::X509::DEFAULT_CERT_DIR
+            store.add_file(file) if File.file?(file)
+            store.add_path(directory) if File.directory?(directory)
+          end
+          store
+        end
 
         def server_certificates
           if trust_store_file
@@ -286,8 +324,11 @@ module HkdfGuard
       class TlsSettings
         attr_reader :server_name, :certificate, :key, :chain
 
-        def initialize(roots: nil, server_name: nil, skip_verify: false, certificate: nil, key: nil, chain: [])
-          @store = roots && store(roots)
+        # roots: the CAs to trust, instead of those in default_store (an OpenSSL::X509::Store).
+        def initialize(roots: nil, default_store: nil, server_name: nil, skip_verify: false, certificate: nil,
+                       key: nil, chain: [])
+          @custom_roots = !roots.nil?
+          @store = roots ? store(roots) : default_store
           @server_name = server_name
           @skip_verify = skip_verify
           @certificate = certificate
@@ -297,7 +338,7 @@ module HkdfGuard
         end
 
         def skip_verify? = @skip_verify
-        def custom_roots? = !@store.nil?
+        def custom_roots? = @custom_roots
 
         # Configures http (a Net::HTTP) for TLS 1.2 or later with these settings.
         def apply(http)
@@ -306,7 +347,7 @@ module HkdfGuard
             http.verify_mode = OpenSSL::SSL::VERIFY_NONE
           else
             http.verify_mode = OpenSSL::SSL::VERIFY_PEER
-            http.cert_store = @store if @store
+            http.cert_store = @store
             apply_server_name(http) if @server_name
           end
           return unless @certificate

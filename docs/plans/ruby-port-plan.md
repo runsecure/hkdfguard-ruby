@@ -151,7 +151,8 @@ clean, and green on CI (macOS arm64 and Ubuntu, Ruby 3.3 and 3.4).
 - Fiddle binding of the nine functions, export-probed capabilities, `NativeStatus` and
   descriptions, the binding's safeguards (no NUL / strict UTF-8 strings, output zeroed on failure,
   out-length bounds, no input/output overlap).
-- Loaders, in order of value here: **macOS** (system then per-user install, owner/mode/ACL walk,
+- Loaders, in order of value here: **macOS** (system, then the per-user install if the application
+  opted in, owner/mode/ACL walk,
   `SecStaticCodeCheckValidity` with the pinned requirement, revocation pass, Mach-O
   `LC_ID_DYLIB` ≥ 0.9.4, DYLD checks, TOCTOU snapshot, post-load `dladdr` + re-check); **Linux**
   (trusted-path walk, `LD_*` from `/proc/self/environ` and `ENV`, `PT_INTERP --list`, ELF

@@ -270,6 +270,78 @@ class HttpTransportTest < Minitest::Test
     assert_empty fake.received
   end
 
+  # A name checked as loopback is resolved again as the connection is made, and could lead elsewhere by
+  # then: here the connection reports another machine's address.
+  def connected_elsewhere(address = "10.1.1.1")
+    real = TCPSocket.method(:open)
+    sockets = []
+    open = lambda do |*args, **options|
+      real.call(*args, **options).tap do |socket|
+        sockets << socket
+        socket.define_singleton_method(:remote_address) { Addrinfo.tcp(address, 8200) }
+      end
+    end
+    TCPSocket.stub(:open, open) { yield sockets }
+  end
+
+  def test_plain_http_is_sent_only_over_a_connection_that_is_loopback
+    fake = vault.json("GET", "/v1/x", {})
+    connected_elsewhere do |sockets|
+      %w[127.0.0.1 localhost].each do |host|
+        secret = token
+        error = assert_raises(V::HttpRequestError) { get(transport(fake, address: fake.address(host)), "x", token: secret) }
+
+        assert_equal "Vault request GET /v1/x failed: the address led to 10.1.1.1, which isn't loopback, and plain " \
+                     "http would carry the token there in the clear", error.message
+        assert_predicate sockets.last, :closed?
+      end
+    end
+
+    connected_elsewhere("fe80::1") { assert_raises(V::HttpRequestError) { get(transport(fake), "x") } }
+
+    assert_empty fake.received
+    connected_elsewhere("::1") { assert_equal 200, get(transport(fake), "x").status }
+  end
+
+  def test_plain_http_goes_elsewhere_only_when_allowed_and_https_wherever_it_leads
+    fake = vault.json("GET", "/v1/x", {})
+    secure = tls_vault.json("GET", "/v1/x", {})
+    connected_elsewhere do
+      assert_equal 200, get(transport(fake, allow_unencrypted_http: true), "x").status
+      assert_equal 200, get(transport(secure, tls: ca_pem_options), "x").status
+    end
+  end
+
+  def test_a_failures_own_message_is_one_line_and_short
+    fake = vault.on("GET", "/v1/x") { ->(socket) { socket.write("no\e[2J#{'b' * 5000}\r\n\r\n") } }
+    message = assert_raises(V::HttpRequestError) { get(transport(fake), "x") }.message
+
+    refute_match(/[[:cntrl:]]/, message)
+    assert_equal 1024, message.delete_prefix("Vault request GET /v1/x failed: ").length
+  end
+
+  # SSL_CERT_FILE replaces OpenSSL's own CAs, so whoever sets it could have the client trust their server.
+  def test_openssls_own_variables_are_ignored_unless_allowed
+    fake = tls_vault.json("GET", "/v1/x", {})
+    logger = HkdfGuardTest::RecordingLogger.new
+    Dir.mktmpdir do |dir|
+      file = File.join(dir, "ca.pem")
+      File.write(file, Certs.ca.pem)
+      File.write(File.join(dir, "#{Certs.ca.certificate.subject.hash.to_s(16).rjust(8, '0')}.0"), Certs.ca.pem)
+      [{ "SSL_CERT_FILE" => file }, { "SSL_CERT_DIR" => dir }].each do |variables|
+        with_env({ "SSL_CERT_FILE" => nil, "SSL_CERT_DIR" => nil }.merge(variables)) do
+          assert_raises(V::HttpRequestError) { get(transport(fake, logger: logger), "x") }
+          assert_empty logger.entries
+          allowed = V::VaultTlsOptions.new(allow_ca_from_environment: true)
+
+          assert_equal 200, get(transport(fake, tls: allowed, logger: logger), "x").status
+          assert_equal [4], logger.event_ids
+          assert_includes logger.entries.pop.message.to_s, "(#{variables.keys.first})"
+        end
+      end
+    end
+  end
+
   def test_ignores_a_proxy_for_loopback
     fake = vault.json("GET", "/v1/x", {})
 

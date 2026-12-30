@@ -67,6 +67,29 @@ module HkdfGuard
             nil
           end
 
+          # At most limit bytes of path's contents.
+          def read_file(path, limit) = File.open(path, "rb") { |file| file.read(limit) || "".b }
+
+          # rpm's answer, up to RPM_OUTPUT_LIMIT bytes, to which installed package owns path, as
+          # PackageVersion::RPM_QUERY_FORMAT; nil when rpm can't be started, fails, doesn't answer in time
+          # or prints more. Run directly, no shell, with an environment of its own (no PATH, no HOME, so no
+          # ~/.rpmmacros, nothing of this process's) and nothing on its standard input.
+          def query_package_owner(rpm, path)
+            arguments = [rpm, "--query", "--file", "--queryformat", PackageVersion::RPM_QUERY_FORMAT, "--", path]
+            IO.pipe do |out_read, out_write|
+              pid = Process.spawn({ "LC_ALL" => "C" }, *arguments, unsetenv_others: true, in: File::NULL,
+                                                                   out: out_write, err: File::NULL, close_others: true)
+              out_write.close
+              reader = Thread.new { out_read.read(RPM_OUTPUT_LIMIT + 1).tap { out_read.close } }
+              status = await(pid)
+              output = reader.value.to_s
+              output if status&.success? && output.bytesize <= RPM_OUTPUT_LIMIT
+            end
+          rescue SystemCallError
+            nil
+          end
+          RPM_OUTPUT_LIMIT = 64 * 1024
+
           # Runs "interpreter --list library" - directly, no shell - with exactly environment, and
           # returns what it printed. Raises SecurityCheckError when it can't start, fails or times out.
           def list_dependencies(interpreter, library, environment)
@@ -142,6 +165,14 @@ module HkdfGuard
           private
 
           def wait(pid, library)
+            await(pid) or
+              raise SecurityCheckError,
+                    "The dynamic linker did not say within #{Loader::LISTING_TIMEOUT} seconds what '#{library}' " \
+                    "would load; refusing to load it."
+          end
+
+          # pid's exit status; nil, having killed it, when it outlives LISTING_TIMEOUT.
+          def await(pid)
             deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + Loader::LISTING_TIMEOUT
             loop do
               _, status = Process.waitpid2(pid, Process::WNOHANG)
@@ -150,9 +181,7 @@ module HkdfGuard
               if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
                 Process.kill(:KILL, pid)
                 Process.waitpid2(pid)
-                raise SecurityCheckError,
-                      "The dynamic linker did not say within #{Loader::LISTING_TIMEOUT} seconds what '#{library}' " \
-                      "would load; refusing to load it."
+                return nil
               end
               sleep 0.01
             end

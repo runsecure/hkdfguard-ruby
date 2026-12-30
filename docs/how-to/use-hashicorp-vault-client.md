@@ -61,7 +61,8 @@ vault = V::VaultClient.new(token_protector, V::VaultClientOptions.new(address: "
 ```
 
 Or take every setting from the environment variables vault-client-go and the `vault` CLI read
-(`VAULT_ADDR`, `VAULT_AGENT_ADDR`, `VAULT_TOKEN`, `VAULT_NAMESPACE`, `VAULT_CACERT` and the rest):
+(`VAULT_ADDR`, `VAULT_AGENT_ADDR`, `VAULT_TOKEN`, `VAULT_NAMESPACE` and the rest; those that weaken
+or replace the check of Vault's certificate need your say-so, see [TLS](#tls)):
 
 ```ruby
 vault = V::VaultClient.new(token_protector, V::VaultClientOptions.from_environment(token_protector))
@@ -79,9 +80,10 @@ including retries; 0 for none), `max_response_bytes` (16 MiB by default), `retry
 `VaultRetryOptions`), `rate_limiter` (a `VaultRateLimiter`), `follow_redirects`, `redirect_hosts`,
 `namespace` and `enforce_read_your_writes_consistency`. `address` may also be
 `unix:///path/to/agent.sock`, for a Vault Agent's socket; on Windows, `unix:///C:/path/to/agent.sock`
-or `unix://C:/path/to/agent.sock`. The switches (`allow_unencrypted_http`,
-`follow_redirects`, `enforce_read_your_writes_consistency` and `VaultTlsOptions#insecure_skip_verify`)
-must be `true`, `false` or `nil`: a string such as `"false"` raises `ArgumentError`.
+or `unix://C:/path/to/agent.sock`. The switches (`allow_unencrypted_http`, `require_https`,
+`follow_redirects` and `enforce_read_your_writes_consistency`) must be `true` or `false`, and
+`VaultTlsOptions`' (`insecure_skip_verify`, `allow_ca_from_environment`) those or `nil`: a string such as
+`"false"` raises `ArgumentError`.
 
 A Vault that isn't on a loopback address is reached through the environment's proxy, as Net::HTTP
 reads it: `http_proxy` (or `HTTP_PROXY`) and `no_proxy`, for an `https` address too. `https_proxy` is
@@ -95,8 +97,10 @@ A followed redirect may go only to the address's own scheme, host and port, or t
 > **Security:** The address must be `https`. Plain `http` is allowed only on a loopback address (a
 > local Vault Agent or dev server), or when you set `allow_unencrypted_http`, because every request
 > carries a token. Loopback means a loopback IP address (`127.0.0.1`, `[::1]`), or `localhost` only
-> if it resolves to loopback addresses alone. Prefer the IP address: a name is resolved again when
-> the client connects. A request to a loopback address never goes through a proxy.
+> if it resolves to loopback addresses alone. The address each connection reached is checked too, before
+> anything is sent on it, since a name is resolved again when the client connects. A request to a
+> loopback address never goes through a proxy. Set `require_https` to refuse `http` on loopback as well,
+> where any process on the machine could be what listens; a unix socket is still allowed.
 
 ### TLS
 
@@ -146,7 +150,20 @@ whenever it is used. It is for a throwaway dev server only. `from_environment` r
 so a variable alone never turns verification off. The secret cache takes the same
 `VaultTlsOptions` through its own `tls` option.
 
-Errors keep secrets out of what gets logged. A response that isn't Vault's error list (a proxy's
+Nor does a variable alone choose which CAs are trusted, which would let whoever sets it have the client
+trust a server of theirs. `from_environment` refuses `VAULT_CACERT`, `VAULT_CACERT_BYTES` and
+`VAULT_CAPATH` with a `FormatError` unless you pass `allow_ca_from_environment: true`. OpenSSL's own
+`SSL_CERT_FILE` and `SSL_CERT_DIR` are ignored unless you pass that, or set
+`VaultTlsOptions#allow_ca_from_environment`: without a CA of your own, the client trusts the ones OpenSSL
+was built to use. Each use of one of these variables is logged (event 4).
+
+```ruby
+options = V::VaultClientOptions.from_environment(token_protector, allow_ca_from_environment: true)
+```
+
+Errors keep secrets out of what gets logged. What Vault, or a proxy in front of it, answers is shown in
+a message on one line, with `?` for each control character, and cut to 64 KiB; `errors` holds it as it
+was. A response that isn't Vault's error list (a proxy's
 page, say) is never quoted in the exception's message; it is in `raw_response_bytes`. An exception's
 `request_uri` and `redirect_location` hold no user info, query or fragment, and an address that is
 refused is quoted without them.
@@ -271,6 +288,13 @@ A path parameter that holds several segments, like `myapp/config`, is sent escap
 `.` or `..` segment is refused. A parameter that names one thing, such as a transit key, may not
 hold `/` or `\`.
 
+A secrets engine's `mount_path` may not hold `sys`, `auth` or `identity` as a segment, in any case: those
+are Vault's own APIs, and Vault Enterprise and HCP Vault take a namespace as a path prefix, so
+`admin/sys` is namespace `admin`'s `sys`. Nor may a KV version 1 secret's path, which comes straight after
+the mount path. If an engine really is mounted at such a path, or holds such a secret, set
+`allow_reserved_mount_segments: true` in the request's options; a mount path that starts with one is
+refused regardless. The generic methods below reach any path.
+
 The generic methods reach any path, typed or not:
 
 ```ruby
@@ -291,7 +315,7 @@ Their `data` is the parsed JSON. A request body is written as JSON from a Hash o
 - `custom_headers` or `query_parameters` (`[name, value]` pairs);
 - `mfa_credentials` or `response_wrapping_ttl` (seconds);
 - `request_callbacks` and `response_callbacks`, or a `replication_forwarding_mode`;
-- `mount_path`, for the generated methods.
+- `mount_path` and `allow_reserved_mount_segments`, for the generated methods.
 
 It is a `Data` object: `kv.with(namespace: "team-a")` is a copy with a change. The client's own
 setters (`token=`, `namespace=`, `mfa_credentials=`, `response_wrapping_ttl=`, `custom_headers=`,
@@ -340,7 +364,9 @@ end
 | Tokens | Plain strings (`SetToken(string)`) | Protected by the token protector; decrypted only into the request's head, which is wiped once sent |
 | Login and wrapping tokens in responses | Strings | Protected as they're read, before parsing (`StaticVaultToken`); never a Ruby String |
 | A token lookup's `data.id`, or any `data.id` equal to a token the client holds | The token | Overwritten with `*` before parsing |
-| Address | Any scheme | `https`, or `http` on loopback; any other `http` needs `allow_unencrypted_http` |
+| Address | Any scheme | `https`, or `http` on loopback, checked again as it connects; any other `http` needs `allow_unencrypted_http`, and `require_https` refuses both |
+| CAs from the environment | `VAULT_CACERT`, `VAULT_CAPATH`, `SSL_CERT_FILE` and so on, always | Only with `allow_ca_from_environment`, and logged |
+| `sys`, `auth` or `identity` in a secrets engine's mount path | Sent | Refused; after the first segment, `allow_reserved_mount_segments` allows it |
 | Unix domain sockets | Yes | Yes (`unix:///path`, or `VAULT_AGENT_ADDR`) |
 | Redirects | Follows one, never `https` to `http`, to any host | Refused (`VaultRedirectError`) unless `follow_redirects` is set; then one 301, 302, 307 or 308, to the address's own origin or one in `redirect_hosts`, never `https` to `http`, and never to plain `http` off loopback |
 | Address with a path | Path dropped | Kept as a prefix, for Vault behind a reverse proxy |
@@ -386,8 +412,10 @@ A name is the secret's path within the engine, with the key after `#`: `orders/d
 `password` key of the secret at `orders/db`, and `orders/db` alone is its `default_key` (`value`
 unless set). `HashiCorpVaultSecretCacheOptions` also takes `kv_version` (`VaultKvVersion::V2`, the
 default, or `V1`), `namespace`, `timeout` (seconds per attempt, 30 by default), `retry_count`,
-`retry_delay` and `tls`. The address follows the client's rules, without `allow_unencrypted_http`, and
-the cache follows no redirect.
+`retry_delay`, `tls`, `require_https` and `allow_reserved_mount_segments`. The address follows the
+client's rules, without `allow_unencrypted_http`, and the cache follows no redirect. `mount_path` follows
+the generated methods' rules, and so does a KV version 1 name: one with the segment `sys`, `auth` or
+`identity` raises `ArgumentError` rather than reading as `nil`.
 
 A secret that doesn't exist, or has no such key, reads as `nil`, and the miss is remembered for 30
 seconds. A 404 counts as that only when it is Vault's own: an empty `errors` list, or a deleted

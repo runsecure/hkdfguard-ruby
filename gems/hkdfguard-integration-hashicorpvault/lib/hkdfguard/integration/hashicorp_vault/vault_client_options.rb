@@ -14,6 +14,9 @@ module HkdfGuard
         # Allows http to an address that isn't loopback - every token and secret then crosses the network
         # in the clear. Default false.
         attr_accessor :allow_unencrypted_http
+        # Refuses http on a loopback address too, where any process on this machine could be what listens;
+        # a unix socket is still allowed. Default false.
+        attr_accessor :require_https
         # How long a request may take, token, retries and redirect included (VAULT_CLIENT_TIMEOUT); 0 for
         # no limit. Default 60.
         attr_accessor :request_timeout
@@ -44,6 +47,7 @@ module HkdfGuard
         def initialize(**settings)
           @address = URI(DEFAULT_ADDRESS)
           @allow_unencrypted_http = false
+          @require_https = false
           @request_timeout = 60
           @max_response_bytes = DEFAULT_MAX_RESPONSE_BYTES
           @tls = VaultTlsOptions.new
@@ -65,10 +69,12 @@ module HkdfGuard
           @redirect_hosts = source.redirect_hosts.dup
         end
 
-        SWITCHES = %i[allow_unencrypted_http follow_redirects enforce_read_your_writes_consistency].freeze
+        SWITCHES = %i[allow_unencrypted_http require_https follow_redirects
+                      enforce_read_your_writes_consistency].freeze
 
         # Raises ArgumentError unless each switch is true or false: a String such as "false", bound from
-        # YAML or ENV without converting it, would otherwise read as true.
+        # YAML or ENV without converting it, would otherwise read as true. Refuses allow_unencrypted_http
+        # with require_https, which contradict each other.
         def check_switches
           SWITCHES.each do |switch|
             value = public_send(switch)
@@ -76,6 +82,9 @@ module HkdfGuard
 
             raise ArgumentError, "#{switch} must be true or false, not a #{value.class}."
           end
+          return unless allow_unencrypted_http && require_https
+
+          raise ArgumentError, "allow_unencrypted_http and require_https can't both be set."
         end
 
         # [scheme, host, port] a request to uri goes to, the host compared ignoring case.
@@ -110,8 +119,12 @@ module HkdfGuard
         # allow_insecure_from_environment: true to let VAULT_SKIP_VERIFY turn TLS certificate
         # verification off - for development only. Without it that is a FormatError: unlike
         # vault-client-go, a variable alone never turns off the check that the server is Vault.
+        # allow_ca_from_environment: true to let VAULT_CACERT, VAULT_CACERT_BYTES and VAULT_CAPATH say which
+        # CAs Vault's certificate may chain to, and OpenSSL's SSL_CERT_FILE and SSL_CERT_DIR replace its
+        # default ones; logged when used. Without it, any of the first three is a FormatError and the last
+        # two are ignored: whoever sets one could have the client trust a server of theirs.
         def self.from_environment(token_protector = nil, env: ENV, key_ring: nil,
-                                  allow_insecure_from_environment: false)
+                                  allow_insecure_from_environment: false, allow_ca_from_environment: false)
           options = new
           value = ->(name) { env[name].nil? || env[name].empty? ? nil : env[name] }
           %w[VAULT_ADDR VAULT_AGENT_ADDR].each do |name|
@@ -136,6 +149,7 @@ module HkdfGuard
           read_namespace(options, value["VAULT_NAMESPACE"])
           read_token(options, value["VAULT_TOKEN"], token_protector, key_ring)
           read_tls(options.tls, value, allow_insecure_from_environment)
+          read_certificate_authorities(options.tls, value, allow_ca_from_environment)
           read_retry(options.retry_options, value)
           options
         end
@@ -171,12 +185,28 @@ module HkdfGuard
                                  "argument - for development only. Unset it, or set it to false."
             end
           end
-          tls.server_certificate_file = value["VAULT_CACERT"] || tls.server_certificate_file
-          tls.server_certificate_pem = value["VAULT_CACERT_BYTES"].b if value["VAULT_CACERT_BYTES"]
-          tls.server_certificate_directory = value["VAULT_CAPATH"] || tls.server_certificate_directory
           tls.client_certificate_file = value["VAULT_CLIENT_CERT"] || tls.client_certificate_file
           tls.client_certificate_key_file = value["VAULT_CLIENT_KEY"] || tls.client_certificate_key_file
           tls.server_name = value["VAULT_TLS_SERVER_NAME"] || tls.server_name
+        end
+
+        CA_VARIABLES = %w[VAULT_CACERT VAULT_CACERT_BYTES VAULT_CAPATH].freeze
+        private_constant :CA_VARIABLES
+
+        def self.read_certificate_authorities(tls, value, allow_ca)
+          tls.allow_ca_from_environment = allow_ca
+          tls.environment_ca_variables = CA_VARIABLES.select { |name| value[name] }
+          return if tls.environment_ca_variables.empty?
+
+          if allow_ca != true
+            raise FormatError, "#{tls.environment_ca_variables.join(', ')} would replace the certificate authorities " \
+                               "Vault's certificate must chain to, and is taken from the environment only with " \
+                               "from_environment's allow_ca_from_environment argument. Unset it, or name the CA in " \
+                               "VaultTlsOptions."
+          end
+          tls.server_certificate_file = value["VAULT_CACERT"]
+          tls.server_certificate_pem = value["VAULT_CACERT_BYTES"]&.b
+          tls.server_certificate_directory = value["VAULT_CAPATH"]
         end
 
         def self.read_retry(retry_options, value)
@@ -231,8 +261,8 @@ module HkdfGuard
           VaultRateLimiter.new(rate, rate.finite? ? [1, rate.floor].max : 1)
         end
 
-        private_class_method :read_namespace, :read_token, :read_tls, :read_retry, :convert, :absolute_uri, :boolean,
-                             :rate_limit
+        private_class_method :read_namespace, :read_token, :read_tls, :read_certificate_authorities, :read_retry,
+                             :convert, :absolute_uri, :boolean, :rate_limit
       end
     end
   end

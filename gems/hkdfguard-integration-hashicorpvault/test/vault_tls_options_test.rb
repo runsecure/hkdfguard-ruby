@@ -39,6 +39,25 @@ class VaultTlsOptionsTest < Minitest::Test
     assert_predicate settings, :frozen?
   end
 
+  # Compiled-in CA locations a machine doesn't have are no failure: nothing is trusted then.
+  def test_openssls_default_locations_need_not_exist
+    saved = ENV.fetch("SSL_CERT_FILE", nil)
+    ENV["SSL_CERT_FILE"] = "/set"
+    File.stub(:file?, false) do
+      File.stub(:directory?, false) { refute_predicate O.new.settings, :custom_roots? }
+    end
+    File.stub(:file?, false) do
+      File.stub(:directory?, true) { refute_predicate O.new.settings, :custom_roots? }
+    end
+  ensure
+    ENV["SSL_CERT_FILE"] = saved
+  end
+
+  def test_the_environment_switch_is_true_or_false
+    assert_equal "allow_ca_from_environment must be true or false, not a String.",
+                 refusal(O.new(allow_ca_from_environment: "false"))
+  end
+
   def test_protect_password
     text = +"secret"
     protected_password = O.protect_password(@protector, text)

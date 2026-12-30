@@ -38,7 +38,7 @@ module HkdfGuard
           # The verified path the library was loaded from.
           def library_path = library.path
 
-          # The library's version ("major.minor.patch"), or nil where the platform records none (Linux).
+          # The library's version ("major.minor.patch"): on Linux, its installed package's.
           def library_version = library.version
 
           def encrypt(...) = binding.encrypt(...)

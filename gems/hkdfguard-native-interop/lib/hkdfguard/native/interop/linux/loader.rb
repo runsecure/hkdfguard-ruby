@@ -16,7 +16,11 @@ module HkdfGuard
         #    component at a time, each checked where it lies. Linux has no platform code signature:
         #    a release is verified with Sigstore/cosign when the package is installed, so path
         #    integrity is what this loader enforces.
-        # 3. Environment: every LD_LIBRARY_PATH directory and every path-named LD_PRELOAD or LD_AUDIT
+        # 3. Version: the installed package must be at least MINIMUM_LIBRARY_VERSION, as dpkg records
+        #    libhkdfguard1, or else as rpm reports the package that owns the file (PackageVersion) -
+        #    checked before dlopen, so an older release's code never runs here. The file carries no
+        #    version of its own, so one that neither records as installed is refused.
+        # 4. Environment: every LD_LIBRARY_PATH directory and every path-named LD_PRELOAD or LD_AUDIT
         #    object, in the environment the process started with (/proc/self/environ, read when this
         #    gem is required) and the current one, must pass the same checks; none may be relative,
         #    empty or use $ORIGIN-style tokens. A startup environment that can't be read, or doesn't
@@ -24,10 +28,10 @@ module HkdfGuard
         #    The executable's DT_RPATH, which glibc searches before LD_LIBRARY_PATH for everything
         #    the library pulls in (unless the executable also has DT_RUNPATH), is checked the same
         #    way, its $ORIGIN taken as the executable's directory.
-        # 4. What would be loaded: the process's own dynamic linker (its PT_INTERP, itself checked),
+        # 5. What would be loaded: the process's own dynamic linker (its PT_INTERP, itself checked),
         #    in list mode (ld.so --list, as ldd uses), says where it would find every object the
         #    library pulls in; list mode runs none of their code, and every path must pass the checks.
-        # 5. What was loaded: after dlopen, dladdr must place the library's export in the verified
+        # 6. What was loaded: after dlopen, dladdr must place the library's export in the verified
         #    file, and every object in its DT_NEEDED closure must be bound to a file that passes the
         #    checks. On failure the library is unloaded.
         # Any failed check raises; there is deliberately no fallback and no override.
@@ -59,10 +63,11 @@ module HkdfGuard
             @system = system
           end
 
-          # Verifies and opens the library: a LoadedLibrary (Linux records no version).
+          # Verifies and opens the library: a LoadedLibrary, its version the installed package's.
           def load
             chosen = choose_path(self.class.candidate_paths(@system.architecture), @system.method(:probe))
             path = resolve_trusted(chosen, :regular_file)
+            version = verify_package_version(path, chosen)
             initial = startup_environment(@system.initial_environment)
             verify_environment(read_environment(@system.method(:env), initial)) do |location, type|
               resolve_trusted(location, type, allow_missing: true)
@@ -80,7 +85,7 @@ module HkdfGuard
               @system.close_library(handle)
               raise
             end
-            LoadedLibrary.new(handle: handle, path: path, version: nil)
+            LoadedLibrary.new(handle: handle, path: path, version: version)
           end
 
           # Where the package may have installed the library for a process of architecture, in order.
@@ -109,6 +114,49 @@ module HkdfGuard
                   "The HkdfGuard native KMS library is not installed. Install the libhkdfguard1 package " \
                   "(hkdfguard-libs on RPM distributions); it is loaded only from " \
                   "#{candidates.map { "'#{_1}'" }.join(' or ')}."
+          end
+
+          # The version of the package that installed path, major.minor.patch: dpkg's record, or where
+          # dpkg has none, rpm's, asked about path and then about chosen, where it was found, when that
+          # differs. An older release than MINIMUM_LIBRARY_VERSION, or none on record, is refused.
+          def verify_package_version(path, chosen)
+            architecture = PackageVersion.architecture(@system.architecture)
+            version = PackageVersion.installed(read_package_status, PackageVersion::PACKAGE, architecture) ||
+                      rpm_version([path, chosen].uniq)
+            PackageVersion.require_minimum(path, architecture, version)
+          end
+
+          # dpkg's status file, checked as the library's path is: "" on a host without one.
+          def read_package_status
+            path = resolve_trusted(PackageVersion::STATUS_PATH, :regular_file, allow_missing: true)
+            return "" if path.nil?
+
+            status = begin
+              @system.read_file(path, PackageVersion::STATUS_LIMIT + 1)
+            rescue SystemCallError, IOError => e
+              raise SecurityCheckError, "Could not read '#{path}' to find the installed #{PackageVersion::PACKAGE} " \
+                                        "package's version: #{e.message}"
+            end
+            return status if status.bytesize <= PackageVersion::STATUS_LIMIT
+
+            raise SecurityCheckError,
+                  "'#{path}' is larger than #{PackageVersion::STATUS_LIMIT} bytes; refusing to read it to find the " \
+                  "installed #{PackageVersion::PACKAGE} package's version."
+          end
+
+          # The version rpm gives for the package owning the first of paths that one of the library's own
+          # packages owns. nil on a host with no rpm, or when none does or rpm fails; an rpm that fails
+          # the path checks refuses the load.
+          def rpm_version(paths)
+            rpm = resolve_trusted(PackageVersion::RPM_PATH, :regular_file, allow_missing: true)
+            return nil if rpm.nil?
+
+            paths.each do |path|
+              output = @system.query_package_owner(rpm, path)
+              version = output && PackageVersion.owner_version(output)
+              return version if version
+            end
+            nil
           end
 
           # Resolves path as the kernel would, checking everything it passes through: every directory

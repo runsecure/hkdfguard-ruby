@@ -198,6 +198,31 @@ class AwsSecretsManagerSecretCacheTest < Minitest::Test
     assert_equal 0, calls(cache)
   end
 
+  def test_a_client_that_would_send_secrets_unprotected_is_refused
+    make = ->(**options) { Cache.new(@ring, { region: "us-east-1", credentials: STATIC }.merge(options)) }
+
+    [false, nil].each do |off|
+      error = assert_raises(ArgumentError) { make.call(ssl_verify_peer: off) }
+      assert_match(/\Assl_verify_peer is off/, error.message)
+    end
+    %w[http://secretsmanager.us-east-1.amazonaws.com http://10.0.0.1:4566 http://localhost.example.com].each do |plain|
+      error = assert_raises(ArgumentError, plain) { make.call(endpoint: plain) }
+      assert_equal "The Secrets Manager endpoint must be https; http is allowed only on a loopback address (a local " \
+                   "emulator), since every answer carries a secret.", error.message
+    end
+    %w[http://127.0.0.1:4566 http://[::1]:4566 http://LOCALHOST:4566 https://vpce.example.com].each do |allowed|
+      assert_instance_of Cache, make.call(endpoint: allowed)
+    end
+  end
+
+  def test_a_plain_http_endpoint_from_the_environment_is_refused
+    saved = ENV.fetch("AWS_ENDPOINT_URL", nil)
+    ENV["AWS_ENDPOINT_URL"] = "http://aws.example.com"
+    assert_raises(ArgumentError) { Cache.new(@ring, { region: "us-east-1", credentials: STATIC }) }
+  ensure
+    ENV["AWS_ENDPOINT_URL"] = saved
+  end
+
   # P-12: these unwind through the SDK, which rescues only StandardErrors.
   def test_a_send_cut_short_leaves_no_body_behind
     { "Timeout" => -> { Timeout.timeout(0.01) { sleep } }, "Interrupt" => -> { raise Interrupt },

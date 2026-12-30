@@ -23,8 +23,8 @@ class LinuxLoaderTest < Minitest::Test
   # A Debian-like system: /lib64 a link to usr/lib64, the library and its dependencies root's.
   class FakeSystem
     attr_accessor :architecture, :environment, :initial, :statuses, :links, :probes, :listing, :images, :needed,
-                  :loaded_paths, :image, :files
-    attr_reader :closed, :listed
+                  :loaded_paths, :image, :files, :package_status, :owners
+    attr_reader :closed, :listed, :owner_queries
 
     def initialize
       @architecture = "x86_64"
@@ -36,8 +36,14 @@ class LinuxLoaderTest < Minitest::Test
         "/usr/lib64" => LinuxLoaderTest.dir, LIBRARY => LinuxLoaderTest.file,
         "/usr/lib64/ld-linux-x86-64.so.2" => LinuxLoaderTest.file,
         "/usr/lib/x86_64-linux-gnu/libc.so.6" => LinuxLoaderTest.file,
-        "/usr/lib/x86_64-linux-gnu/libtss2-esys.so.0" => LinuxLoaderTest.file
+        "/usr/lib/x86_64-linux-gnu/libtss2-esys.so.0" => LinuxLoaderTest.file,
+        "/var" => LinuxLoaderTest.dir, "/var/lib" => LinuxLoaderTest.dir, "/var/lib/dpkg" => LinuxLoaderTest.dir,
+        "/var/lib/dpkg/status" => LinuxLoaderTest.file
       }
+      @package_status = "Package: libhkdfguard1\nStatus: install ok installed\nArchitecture: amd64\n" \
+                        "Version: 0.9.5-1\n"
+      @owners = {}
+      @owner_queries = []
       @links = { "/lib64" => "usr/lib64" }
       @probes = { LIBRARY => 0 }
       @listing = "\tlinux-vdso.so.1 (0x00007ffd)\n\tlibc.so.6 => /usr/lib/x86_64-linux-gnu/libc.so.6 (0x7f01)\n" \
@@ -72,6 +78,17 @@ class LinuxLoaderTest < Minitest::Test
       @listing
     end
 
+    def read_file(_path, limit)
+      raise @package_status if @package_status.is_a?(Exception)
+
+      @package_status.byteslice(0, limit)
+    end
+
+    def query_package_owner(rpm, path)
+      @owner_queries << [rpm, path]
+      @owners[path]
+    end
+
     def open_library(_path) = :handle
 
     def image_path(_handle, export)
@@ -99,17 +116,89 @@ class LinuxLoaderTest < Minitest::Test
   def test_a_standard_install_loads
     library = loader.load
 
-    assert_equal [:handle, LIBRARY, nil], [library.handle, library.path, library.version]
+    assert_equal [:handle, LIBRARY, "0.9.5"], [library.handle, library.path, library.version]
     assert_equal ["/usr/lib64/ld-linux-x86-64.so.2", LIBRARY, {}], @system.listed
     assert_empty @system.closed
   end
 
-  def test_the_rpm_location_is_used_when_there_is_no_multiarch_one
-    @system.probes = { "/usr/lib64/libhkdfguard.so.1" => 0 }
-    @system.statuses["/usr/lib64/libhkdfguard.so.1"] = self.class.file
-    @system.image = "/usr/lib64/libhkdfguard.so.1"
+  # An RPM host: the library in /usr/lib64, rpm, and no dpkg.
+  def rpm_host(owner)
+    library = "/usr/lib64/libhkdfguard.so.1"
+    @system.probes = { library => 0 }
+    @system.statuses[library] = self.class.file
+    @system.statuses.delete("/var/lib/dpkg")
+    @system.statuses["/usr/bin"] = self.class.dir
+    @system.statuses["/usr/bin/rpm"] = self.class.file(0, 0o755)
+    @system.image = library
+    @system.owners = { library => owner }
+    library
+  end
 
-    assert_equal "/usr/lib64/libhkdfguard.so.1", loader.load.path
+  def test_the_rpm_location_is_used_when_there_is_no_multiarch_one
+    library = rpm_host("hkdfguard-libs 0.9.4\n")
+    loaded = loader.load
+
+    assert_equal [library, "0.9.4"], [loaded.path, loaded.version]
+    assert_equal [["/usr/bin/rpm", library]], @system.owner_queries
+  end
+
+  # Version
+
+  def test_rpm_isnt_asked_when_dpkg_has_the_package
+    loader.load
+
+    assert_empty @system.owner_queries
+  end
+
+  def test_rpm_is_asked_about_the_path_the_library_was_found_at_too
+    library = rpm_host(nil)
+    real = "/usr/lib64/libhkdfguard.so.1.0"
+    @system.statuses[library] = self.class.link
+    @system.links[library] = "libhkdfguard.so.1.0"
+    @system.statuses[real] = self.class.file
+    @system.image = real
+    @system.owners = { library => "libhkdfguard1 1.0.0\n", real => "other 1.0\n" }
+
+    assert_equal "1.0.0", loader.load.version
+    assert_equal [["/usr/bin/rpm", real], ["/usr/bin/rpm", library]], @system.owner_queries
+  end
+
+  def test_an_old_or_unrecorded_library_is_refused_before_anything_is_loaded
+    @system.package_status = @system.package_status.sub("0.9.5", "0.9.3")
+    refused(/\A'#{Regexp.escape(LIBRARY)}' is HkdfGuard native library version 0\.9\.3-1 .* older than the minimum/) do
+      loader.load
+    end
+
+    @system.package_status = ""
+    refused(/neither dpkg nor rpm records it/) { loader.load } # no rpm on this host
+
+    library = rpm_host("hkdfguard-libs 0.9.3\n")
+    refused(/'#{Regexp.escape(library)}' .* older than the minimum/) { loader.load }
+    @system.owners = {}
+    refused(/neither dpkg nor rpm records it/) { loader.load }
+
+    assert_nil @system.listed
+    assert_empty @system.closed
+  end
+
+  def test_a_package_record_that_cant_be_trusted_or_read_is_refused
+    @system.package_status = Errno::EIO.new
+    refused(%r{\ACould not read '/var/lib/dpkg/status' to find the installed libhkdfguard1 package's version: }) do
+      loader.load
+    end
+
+    @system.package_status = Struct.new(:bytesize).new((256 * 1024 * 1024) + 1)
+    def (@system.package_status).byteslice(*) = self
+    refused(%r{\A'/var/lib/dpkg/status' is larger than 268435456 bytes}) { loader.load }
+
+    @system.statuses["/var/lib/dpkg/status"] = self.class.file(1000)
+    refused(%r{\A'/var/lib/dpkg/status' is owned by uid 1000}) { loader.load }
+
+    rpm_host("hkdfguard-libs 0.9.4\n")
+    @system.statuses["/usr/bin/rpm"] = self.class.file(1000, 0o755)
+    refused(%r{\A'/usr/bin/rpm' is owned by uid 1000}) { loader.load }
+
+    assert_empty @system.owner_queries
   end
 
   def test_a_different_image_unloads

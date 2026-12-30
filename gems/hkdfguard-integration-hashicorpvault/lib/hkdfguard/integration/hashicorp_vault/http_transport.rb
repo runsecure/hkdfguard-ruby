@@ -32,9 +32,11 @@ module HkdfGuard
         DEFAULT_CONNECT_TIMEOUT = 30
         # The most bytes the status line and headers may take. Net::HTTP sets no limit of its own.
         MAX_HEAD_BYTES = Cache::LimitedHttp::MAX_HEAD_BYTES
+        # The most characters of a failure's own message an error quotes.
+        MAX_FAILURE_LENGTH = 1024
         LimitedHttp = Cache::LimitedHttp
         Watchdog = Cache::LimitedHttp::Watchdog
-        private_constant :LimitedHttp, :Watchdog
+        private_constant :MAX_FAILURE_LENGTH, :LimitedHttp, :Watchdog
 
         # Writes the request head - each value of a header on a line of its own, and X-Vault-Token from a
         # SecretBuffer when there is one - and wipes it once it has gone.
@@ -79,16 +81,35 @@ module HkdfGuard
         end
         private_constant :UnixHttp
 
+        # Net::HTTP that sends nothing unless what it connected to is on this machine: a name found to be
+        # loopback earlier is resolved again as the connection is made, and may lead elsewhere by then.
+        class LoopbackHttp < LimitedHttp
+          private
+
+          def on_connect
+            address = @socket.io.remote_address.ip_address
+            return super if IPAddr.new(address).loopback?
+
+            @socket.close
+            raise IOError, "the address led to #{address}, which isn't loopback, and plain http would carry the " \
+                           "token there in the clear"
+          end
+        end
+        private_constant :LoopbackHttp
+
         # base: a URI relative targets go after. tls: VaultTlsOptions, nil or empty for OpenSSL's default
         # trust and no client certificate; read now. logger: warned when tls turns certificate
-        # verification off. unix_socket: a socket path to connect to instead of base's host. clock is
-        # for tests.
+        # verification off, or takes its CAs from the environment. unix_socket: a socket path to connect to
+        # instead of base's host. allow_unencrypted_http: whether plain http may go to an address that
+        # isn't loopback; without it, a connection that led to one is closed before anything is sent.
+        # clock is for tests.
         def initialize(base, tls: nil, logger: nil, connect_timeout: DEFAULT_CONNECT_TIMEOUT, user_agent: nil,
-                       unix_socket: nil, clock: nil)
+                       unix_socket: nil, allow_unencrypted_http: false, clock: nil)
           raise ArgumentError, "The base address must be a URI." unless base.is_a?(URI::Generic)
 
           @base = base
-          @tls = tls.nil? || tls.empty? ? TlsSettings.new : tls.settings(logger)
+          @tls = (tls || VaultTlsOptions.new).settings(logger)
+          @allow_unencrypted_http = allow_unencrypted_http
           @connect_timeout = connect_timeout
           @user_agent = user_agent || VaultUserAgent.value
           @unix_socket = unix_socket
@@ -139,7 +160,8 @@ module HkdfGuard
           raise VaultTimeoutError, "Vault request #{method} #{uri.path} timed out after #{GoDuration.format(timeout)}."
         rescue SystemCallError, SocketError, OpenSSL::SSL::SSLError, Net::ProtocolError, Net::HTTPBadResponse,
                Net::HTTPHeaderSyntaxError, IOError => e
-          raise HttpRequestError, "Vault request #{method} #{uri.path} failed: #{e.message}"
+          failure = Diagnostics::LogText.single_line(e.message)[0, MAX_FAILURE_LENGTH]
+          raise HttpRequestError, "Vault request #{method} #{uri.path} failed: #{failure}"
         end
 
         private
@@ -164,6 +186,8 @@ module HkdfGuard
         def connection(uri, deadline)
           remaining = remaining(deadline)
           http = if @unix_socket then UnixHttp.new("localhost", 80, nil).tap { |unix| unix.socket_path = @unix_socket }
+                 elsif uri.scheme != "https" && !@allow_unencrypted_http
+                   LoopbackHttp.new(uri.hostname, uri.port, nil)
                  elsif loopback?(uri) then LimitedHttp.new(uri.hostname, uri.port, nil)
                  else LimitedHttp.new(uri.hostname, uri.port)
                  end

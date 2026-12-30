@@ -29,6 +29,13 @@ module HkdfGuard
                 "server only.")
         end
 
+        # variables: the names of those that said which CAs to trust.
+        def certificate_authorities_from_environment(logger, variables)
+          write(logger, Logger::WARN, 4, "CertificateAuthoritiesFromEnvironment",
+                "The certificate authorities Vault's TLS certificate may chain to come from the environment " \
+                "(#{variables.join(', ')}): whoever can set it chooses which server is trusted as Vault.")
+        end
+
         def logged_path(path) = Cache::LoggedNames.shown? ? path : Cache::LoggedNames::WITHHELD
         private_class_method :logged_path
 
